@@ -22,7 +22,7 @@
 | Rev | Date | Change |
 |---|---|---|
 | 0.1 | 2026-11-30 | **Initial draft.** First specification of everything HLD §5.3 defers to this LLD: the `usage` schema, the usage-feed ingest contract, the usage API (tenant, internal, operator), quota evaluation and the 80 % / 100 % / restored events, limit and model-tier rendering with enforcement-point acknowledgement, the monthly period close with add-on drawdown, the `UsagePeriodClosed` payload Billing consumes (BL-OQ-24, UM-a), lifecycle handling, reconciliation, metering corrections (ENT-D11), the trial usage data for the trial-cost review (UM-4), configuration, deployment and runbooks. Written against the HLD v0.71 **and the as-built Entitlements and Billing code**; every difference between the documents and the code that affects this service is listed in §1.3 and carried into §16 |
-| 0.3 | 2026-11-30 | **Entitlements reply and EN-4 note (30 Nov 2026) applied.** Entitlements 1.30–1.32 merged (#15, #16, #17); 1.33 (#19, ENT-D8) and 1.34 (#20, EN-4) open. **D-3 resolved** by #20: ENT-I1 and ENT-T1 return `addon_balance` exactly as §18.1.1. UM-I2 key is `settle:<addon_id>:<expires_at>:<attempt_at>`. Switch order recorded (§19.2 step 6). **Entitlements fixes noted:** (1) ENT-I3 drawdowns now succeed (Entitlements #21, `9d881ed`, merged, not yet released); `409 CONFLICT` and any `5xx` are retried with the same `request_id` (§18.1.2); before the fix every call failed against the database, so no drawdown was ever recorded and the ENT-I3 contract test must run against a real Entitlements with its database (§18.7). (2) A wrong method on a known Entitlements route now returns `405`, not `404`; this service reads ENT-I1 `404` as "unknown tenant" only when `errorCode` is `NOT_FOUND` (confirmed by Entitlements, pinned by their `TestENTI1_ErrorCodesOnTheWire`, PR #22; an unknown path is `404 ROUTE_NOT_FOUND`), and treats `405` as a defect (§8.4 step 2, §18.1, §20.4). This service's own router answers `405 METHOD_NOT_ALLOWED` the same way (§5.5). **UM-OQ-9 AuthZ half done** (AuthZ LLD 1.55, §10.4); `reason` now required on UM-O5 as on every operator mutation; **Finance reply applied:** UM-OQ-13 source and delivery decided (Bedrock CUR, CSV, Finance Operations, by the 5th; manual export as contingency only; unmapped models block the run, §8.11), UM-OQ-7 confirmed by Finance, FN-1 thresholds approved; **Product reply applied:** P-6 / UM-OQ-8 decided as **Option B, reset at conversion** (D-10 resolved, `FEATURE_CONVERSION_RESET` default `true`, enabled together with Entitlements, §8.8); UM-D1 confirmed by Product, UM-OQ-7 closed; **Platform edge reply applied:** UM-OQ-11 ingress contract agreed (§18.2; Gateway allow-list half still with the AI team), UM-OQ-6 / CD-61 agreed (schema, read-only user, ≥ 7-day retention; D-7 resolved, §18.3), CD-60 shared deployment proposed pending AI sizing, UM-O3 to UM-O7 accepted into the gateway catalogue (§10.4); on-call escalation adds Platform Infrastructure (§20.7); PE-1 agreed (shared principal reads ceilings; 7-day retention covers token counters) and PE-2 OP-G2 scheduled, dates to follow; the gateway half waits on Platform edge OP-G2. **UM-OQ-10 answered by Audit Log** (branch `feat/usage-metering-al5`, LLD 0.42, not yet released): AL-5 admits this principal and pod label; `commercial.cross_tenant_job.ran` confirmed; `commercial.usage.corrected` registered (`security_3y`) with the operator as actor and target `{usage_correction, <correction_id>}` (§10.6). Every pod, CronJobs included, carries the exact ServiceAccount and pod label (§13). **D-4 resolved** (UM-OQ-3, #17): ENT-I3 admits only this principal; `x-service-token` is sent in dev only. **D-6 resolved** on the Entitlements side (UM-OQ-5, #19): `addon-expiry` calls UM-I2 behind `FEATURE_ADDON_EXPIRY_SETTLEMENT` (off) and keeps the pack active on anything but `200` or `404 TENANT_NOT_METERED`. UM-I2 `Idempotency-Key` gains a per-attempt suffix; the 24-hour replay rule is unchanged (§5.1, UM-I2, §8.7). §10.2 admits the Entitlements reconciler pod labels. **UM-OQ-6:** `quota-reset` clears M−2 (#17); counter retention ≥ 7 days moves to the Rate Limit Service, which creates the keys. Service address `http://commercial-usage-metering.commercial.svc:8080` recorded (§12). Changed: §1.3 D-4, D-6, D-7; §5.1; UM-I2; §8.7; §10.1; §10.2; §12; §13; §16 |
+| 0.3 | 2026-11-30 | **Entitlements reply and EN-4 note (30 Nov 2026) applied.** Entitlements 1.30–1.32 merged (#15, #16, #17); 1.33 (#19, ENT-D8) and 1.34 (#20, EN-4) open. **D-3 resolved** by #20: ENT-I1 and ENT-T1 return `addon_balance` exactly as §18.1.1. UM-I2 key is `settle:<addon_id>:<expires_at>:<attempt_at>`. Switch order recorded (§19.2 step 6). **Entitlements fixes noted:** (1) ENT-I3 drawdowns now succeed (Entitlements #21, `9d881ed`, merged, not yet released); `409 CONFLICT` and any `5xx` are retried with the same `request_id` (§18.1.2); before the fix every call failed against the database, so no drawdown was ever recorded and the ENT-I3 contract test must run against a real Entitlements with its database (§18.7). (2) A wrong method on a known Entitlements route now returns `405`, not `404`; this service reads ENT-I1 `404` as "unknown tenant" only when `errorCode` is `NOT_FOUND` (confirmed by Entitlements, pinned by their `TestENTI1_ErrorCodesOnTheWire`, PR #22; an unknown path is `404 ROUTE_NOT_FOUND`), and treats `405` as a defect (§8.4 step 2, §18.1, §20.4). This service's own router answers `405 METHOD_NOT_ALLOWED` the same way (§5.5). **UM-OQ-9 AuthZ half done** (AuthZ LLD 1.55, §10.4); `reason` now required on UM-O5 as on every operator mutation; the gateway half waits on Platform edge OP-G2. **UM-OQ-10 answered by Audit Log** (branch `feat/usage-metering-al5`, LLD 0.42, not yet released): AL-5 admits this principal and pod label; `commercial.cross_tenant_job.ran` confirmed; `commercial.usage.corrected` registered (`security_3y`) with the operator as actor and target `{usage_correction, <correction_id>}` (§10.6). Every pod, CronJobs included, carries the exact ServiceAccount and pod label (§13). **D-4 resolved** (UM-OQ-3, #17): ENT-I3 admits only this principal; `x-service-token` is sent in dev only. **D-6 resolved** on the Entitlements side (UM-OQ-5, #19): `addon-expiry` calls UM-I2 behind `FEATURE_ADDON_EXPIRY_SETTLEMENT` (off) and keeps the pack active on anything but `200` or `404 TENANT_NOT_METERED`. UM-I2 `Idempotency-Key` gains a per-attempt suffix; the 24-hour replay rule is unchanged (§5.1, UM-I2, §8.7). §10.2 admits the Entitlements reconciler pod labels. **UM-OQ-6:** `quota-reset` clears M−2 (#17); counter retention ≥ 7 days moves to the Rate Limit Service, which creates the keys. Service address `http://commercial-usage-metering.commercial.svc:8080` recorded (§12). Changed: §1.3 D-4, D-6, D-7; §5.1; UM-I2; §8.7; §10.1; §10.2; §12; §13; §16 |
 | 0.2 | 2026-11-30 | **UM-OQ-1 closed: ENT-D13 adopted** (Commercial TL + AI team). Entitlements is the only writer of the Gateway token ceiling in Valkey. The Rate Limit Service is the only writer of the token-consumption counter (`INCR`) and enforces against the ceiling. Usage & Metering no longer renders a token limit: its `gateway_tokens` target becomes a **read-back check** of the published ceiling against the expected value `V + Sc`. Mismatches raise telemetry and alerts and never overwrite the ceiling (§8.4, §8.4.1). Entitlements owns the `+ S` add-back (§8.5), the month-rollover reset and the conversion counter reset (§8.8). A missing ceiling key is **fail-closed** at the Rate Limit Service (`ENTITLEMENT_UNAVAILABLE`, ENT-RISK-1, §18.2.1). Changed: §1, §1.1, §1.3 D-1, §2, §3, §3.4 (USG-INV-2, -5, new -12), §4.2.7, §5, §8.4–§8.8, §9.5, §9.6, §11, §12, §13.4, §14.1, §16, §18.2, §19, §20.2. New: D-11 (the as-built ceiling write deletes the key for an unlimited tenant, which fail-closed would deny), UM-OQ-14 to UM-OQ-16, UM-RISK-6. The expected ceiling uses covered add-on tokens `Sc` (`addon_settlements.tokens_covered`), not reported `S`, to match Entitlements 1.30 ENT-D13a after a shortfall |
 
 ---
@@ -120,10 +120,10 @@ These are differences between the HLD, the sibling LLDs and the code that change
 | **D-4** | **Entitlements admits internal callers by the presence of `x-service-token`** (any non-empty value) or Billing's mTLS principal (`internalServiceRequired`, `middleware.go`). The Entitlements LLD says ENT-I3 is admitted only for `commercial-usage-metering` | ENT-I3 is a write; any in-mesh caller that sends the header could record a drawdown | Usage & Metering calls with its mTLS identity and, until Entitlements checks the principal as it does Billing's (B-2), also sends `x-service-token` from OpenBao. Entitlements to admit ENT-I3 by principal `cluster.local/ns/commercial/sa/commercial-usage-metering` (UM-OQ-3). **Resolved rev 0.3** (Entitlements #17): in staging and prod an Istio DENY policy and the app admit only this principal to ENT-I3, and admit it to the other internal routes without a token. This service runs with an Istio sidecar under ServiceAccount `commercial-usage-metering` from its first staging deploy and sends `x-service-token` in dev only |
 | **D-5** | **Names of the Entitlements topic and Usage & Metering's queue disagree.** HLD: topic `entitlement-events`, queue `entitlement-usage-q`. Entitlements LLD §7.1.2: queue `entitlements-usage-q`. Entitlements AsyncAPI: SNS `iam-entitlements-events`. Entitlements LLD §7.1.1: Glue registry `commercial-entitlements-events` | Usage & Metering creates the queue and its subscription (HLD §9.2) | Queue `entitlement-usage-q` (HLD). The topic ARN is configuration (`ENTITLEMENT_EVENTS_TOPIC_ARN`). One name to be fixed by the Commercial TL (UM-OQ-4) |
 | **D-6** | **ENT-D8 deferred pack expiry is not built.** `cmd/reconciler/jobs/addon_expiry.go` expires a due pack and zeroes it without the final usage reconciliation | A pack expiring mid-month loses the tokens used from it since the last settlement from the drawdown record; they surface as a shortfall or are never recorded | §8.7 defines the settlement Entitlements' expiry job must call (UM-I2). Until Entitlements calls it, mid-month expiry is reconciled at the month close only (UM-OQ-5). **Built by Entitlements rev 0.3** (#19, behind `FEATURE_ADDON_EXPIRY_SETTLEMENT`, off). Entitlements turns it on when this service confirms, for each environment, that UM-I2 is served with `FEATURE_ADDON_DRAWDOWN` on |
-| **D-7** | **Ingress API request counts have no decided source** (HLD §10.3: "decided with the Gateway feed (CD-11)"). Entitlements' `quota-reset` clears `quota:usage:*:api_request_budget_monthly:{YYYY-MM}` keys, implying the ENT-D13 key schema also carries API counters; the Entitlements LLD §6.1 gives these keys a TTL of "end of period + 60 s" | The month's final API total must be read before the key expires or is deleted | Phase 1 samples the counter keys read-only (§8.2, §18.3) behind an `APICountSource` port. Platform edge to confirm the counter schema; Entitlements to keep counters at least 7 days after period end and clear month M−2, not M−1 (UM-OQ-6). **Rev 0.3:** `quota-reset` clears M−2 (Entitlements #17). Entitlements sets no TTL on the counters; the Rate Limit Service creates them, so the ≥ 7-day TTL is asked of the AI team (token counters) and Platform edge (API counters). **Resolved rev 0.3 (Platform edge, 30 Nov 2026):** schema `quota:usage:{tenant_id}:api_request_budget_monthly:{YYYY-MM}` confirmed; any future change comes with a compatibility period and an adapter update, never a change in place; read-only OpenBao user issued; counters stay readable ≥ 7 days after month end; the direct Valkey read is preferred over the access-log alternative |
+| **D-7** | **Ingress API request counts have no decided source** (HLD §10.3: "decided with the Gateway feed (CD-11)"). Entitlements' `quota-reset` clears `quota:usage:*:api_request_budget_monthly:{YYYY-MM}` keys, implying the ENT-D13 key schema also carries API counters; the Entitlements LLD §6.1 gives these keys a TTL of "end of period + 60 s" | The month's final API total must be read before the key expires or is deleted | Phase 1 samples the counter keys read-only (§8.2, §18.3) behind an `APICountSource` port. Platform edge to confirm the counter schema; Entitlements to keep counters at least 7 days after period end and clear month M−2, not M−1 (UM-OQ-6). **Rev 0.3:** `quota-reset` clears M−2 (Entitlements #17). Entitlements sets no TTL on the counters; the Rate Limit Service creates them, so the ≥ 7-day TTL is asked of the AI team (token counters) and Platform edge (API counters) |
 | **D-8** | HLD §5.3 says "consumption per tenant per **billing** period"; §8.7 is titled "Billing Period Rollover" | — | The period is the **UTC calendar month** (CD-12) everywhere in this LLD; the billing period is Billing's only |
 | **D-9** | HLD §11.2: "The Model Gateway's access-log pipeline and the ingress rate-limit service are the only sources admitted to Usage & Metering's ingest" | The feed is trace spans through a collector and an SNS/SQS topic (CD-57, §10.2), not the access log | Ingest admits only the AI team's usage topic (SQS queue policy on its ARN) and the API counter source (§10.2) |
-| **D-10** | **Counter reset at conversion is undecided** (E-7 / P-6). HLD §5.3 and §8.7 say Usage & Metering resets the converting tenant's counters and opens a short period; Entitlements reports nothing does this and the Gateway counter key is calendar-month scoped | — | Both behaviours are specified behind `FEATURE_CONVERSION_RESET` (§8.8). The period stays the calendar month in either case; a reset opens a `conversion_split` segment (§4.2.2). **Resolved rev 0.3: Product chose Option B, reset at conversion (P-6, 30 Nov 2026).** Default `true`; `false` stays only as a rollback, and only together with Entitlements |
+| **D-10** | **Counter reset at conversion is undecided** (E-7 / P-6). HLD §5.3 and §8.7 say Usage & Metering resets the converting tenant's counters and opens a short period; Entitlements reports nothing does this and the Gateway counter key is calendar-month scoped | — | Both behaviours are specified behind `FEATURE_CONVERSION_RESET` (default `false`, §8.8). The period stays the calendar month in either case; a reset opens a `conversion_split` segment (§4.2.2) |
 
 ---
 
@@ -612,7 +612,6 @@ CREATE TABLE reconciliation_runs (
   month           date NOT NULL,
   provider        text NOT NULL,                  -- 'bedrock'
   source_ref      text NOT NULL,                  -- uploaded export object key / report id
-  source_kind     text NOT NULL CHECK (source_kind IN ('cur','manual')),  -- Finance: CUR authoritative, manual only as contingency
   status          text NOT NULL CHECK (status IN ('running','completed','failed')),
   ingested_tokens bigint, provider_tokens bigint, delta_tokens bigint, delta_pct numeric(7,4),
   requested_by    uuid NOT NULL,
@@ -624,7 +623,7 @@ CREATE TABLE reconciliation_runs (
 CREATE TABLE reconciliation_findings (
   finding_id      uuid PRIMARY KEY,
   run_id          uuid NOT NULL REFERENCES reconciliation_runs,
-  dimension       text NOT NULL,                  -- 'backend' | 'backend_day' | 'unmapped_model'
+  dimension       text NOT NULL,                  -- 'backend' | 'backend_day'
   key             text NOT NULL,                  -- e.g. 'claude-sonnet/2026-11-14'
   ingested_tokens bigint NOT NULL, provider_tokens bigint NOT NULL, delta_tokens bigint NOT NULL,
   over_threshold  boolean NOT NULL
@@ -802,7 +801,7 @@ The key changes with every Entitlements run and stays the same within one run. A
 
 #### UM-O2 — `POST /api/v1/operator/usage/reconciliation-runs`
 
-Body `{"month": "2026-10", "provider": "bedrock", "source_kind": "cur", "source_ref": "s3://…/bedrock-usage-2026-10.csv", "reason": "Monthly invoice check"}`. `202 {run_id}`. The source is the Bedrock Cost and Usage Report extract placed by Finance Operations in the reconciliation bucket by the 5th (Phase 1, §8.11). `source_kind: "manual"` is for Finance's contingency export only, and the `reason` must say why; `409 RUN_EXISTS` for the same month and source.
+Body `{"month": "2026-10", "provider": "bedrock", "source_ref": "s3://…/bedrock-usage-2026-10.csv", "reason": "Monthly invoice check"}`. `202 {run_id}`. The source is the provider's usage export placed by Finance in the reconciliation bucket (Phase 1); `409 RUN_EXISTS` for the same month and source.
 
 #### UM-O4 — `POST /api/v1/operator/tenants/:id/usage/corrections`
 
@@ -1140,7 +1139,7 @@ The decision's "settled add-on token purchases" means `Bal + Sc`: the add-on cap
 
 Without a mid-period expiry, the close reports `N = A` in one ENT-I3 call, as the HLD describes.
 
-**UM-D1 — base changes inside a period (decided here, for Commercial confirmation, UM-OQ-7).** `A` is computed with the base **at the moment of computation**, applied to the whole period's usage, matching HLD §10.2 ("a raised or lowered limit keeps the month's used count"). An upgrade after add-on tokens were used therefore lowers `A`; what was already reported (`S`) is never taken back (`addon_consumed = max(A, S)`, USG-INV-8). A downgrade raises `A`. The alternative — integrating usage against the base in force at each moment — needs a per-call base and is not justified for Phase 1. **Finance and Product confirmed UM-D1 (30 Nov 2026)**, with the condition this design already meets: originally reported values and later adjustments stay separate records. `addon_settlements` rows are never changed after `recorded`; `period_totals` is insert-only, one row per revision; corrections are appended `usage_corrections` rows (USG-INV-8, USG-INV-9).
+**UM-D1 — base changes inside a period (decided here, for Commercial confirmation, UM-OQ-7).** `A` is computed with the base **at the moment of computation**, applied to the whole period's usage, matching HLD §10.2 ("a raised or lowered limit keeps the month's used count"). An upgrade after add-on tokens were used therefore lowers `A`; what was already reported (`S`) is never taken back (`addon_consumed = max(A, S)`, USG-INV-8). A downgrade raises `A`. The alternative — integrating usage against the base in force at each moment — needs a per-call base and is not justified for Phase 1.
 
 **Trial tenants (UM-1, UM-2).** Identical: `Base` is the trial-profile quota, the combined limit is `Base + Bal` (+ `S`), and the drawdown is reported the same way. At conversion the balance and pack expiries carry over (P-5); `Base` becomes the paid plan's on the next ENT-I1 read.
 
@@ -1197,9 +1196,9 @@ Until Entitlements turns on `FEATURE_ADDON_EXPIRY_SETTLEMENT` (D-6, built in Ent
 
 ### 8.8 Trial → paid conversion (CD-6, E-7 / P-6)
 
-`TenantConverted` sets `converted_at` and marks the tenant dirty; Entitlements' own `TenantEntitlementsChanged` (`trial_change`) brings the paid limits. What happens to the counters depends on `FEATURE_CONVERSION_RESET`. **Product decided P-6 on 30 Nov 2026: Option B, reset at conversion** (UM-OQ-8 closed). The trial part is closed as its own period, the paid subscription starts the rest of the month at zero used, and purchased add-on packs carry over unchanged (P-5). The right-hand column is the behaviour; the left-hand column is kept only as the rollback state:
+`TenantConverted` sets `converted_at` and marks the tenant dirty; Entitlements' own `TenantEntitlementsChanged` (`trial_change`) brings the paid limits. What happens to the counters depends on `FEATURE_CONVERSION_RESET` (UM-OQ-8, decided by Product with P-6):
 
-| | `false` (rollback only) | `true` (**default**; P-6 Option B, HLD §5.3) |
+| | `false` (default; matches the as-built platform) | `true` (HLD §5.3 as written) |
 |---|---|---|
 | Period | The calendar-month period continues | The open `monthly` period is closed early at `converted_at` (normal close, §8.6 steps 3–4, including the drawdown with kind `period_close`); a `conversion_split` period opens from `converted_at` to the next 1st |
 | Gateway counter | Not touched: the trial's usage this month counts against the paid limit | **Entitlements** resets the counter and the ceiling capacity in its `TenantConverted` handler (ENT-D13, UM-OQ-1). This service never resets it. It waits for the new ceiling to be read back (§8.4.1) before it restores |
@@ -1207,11 +1206,7 @@ Until Entitlements turns on `FEATURE_ADDON_EXPIRY_SETTLEMENT` (D-6, built in Ent
 | `UsagePeriodClosed` | One for the month | Two: trial part (`period_kind: monthly`, `period_end = converted_at`) and paid part (`conversion_split`) |
 | Trial-cost data (UM-4) | Split by `occurred_at < converted_at` from `usage_events` | Split by period |
 
-Records with `occurred_at` before `converted_at` that arrive after the early close are late records of the trial part (§9.4). With ENT-D13 adopted (UM-OQ-1), the counter reset belongs to Entitlements. It deletes `quota:usage:{tenant}:llm_token_quota_monthly:{YYYY-MM}` in its `TenantConverted` handler, as it offered under PF-2, and rewrites the ceiling with `S = 0`. This service only waits for the read-back.
-
-**One reset moment in both services.** Entitlements' handler resets at the `TenantConverted` envelope time (`env.Timestamp`) and counts in `Sc` only drawdowns with `period_start` at or after it (ENT-D13e). This service sets `converted_at` from the same envelope `time` and starts the `conversion_split` period there, so its drawdowns for the paid part carry `period_start = converted_at` and fall inside Entitlements' segment, and its expected ceiling is `V + Sc` over that period alone. The trial part's close drawdown carries the `monthly` `period_start` and is outside the paid segment in both services. A different source for the moment (for example a payload field) in either service would make the paid part's `Sc` disagree and raise `ceiling_mismatch{kind="lower"}`.
-
-**Enabling, per environment.** Both flags must hold the same value. Entitlements' `FEATURE_CONVERSION_RESET` is turned on first. It is safe alone while this service is not deployed, because nothing else reads the ceiling segment. This service deploys with `true` from its first release. If the values ever differ, the next conversion raises a ceiling mismatch (`lower` or `higher`) for that tenant until both agree, and a restore can be held. A rollback to `false` is done in both services in the same change window.
+Records with `occurred_at` before `converted_at` that arrive after the early close are late records of the trial part (§9.4). With ENT-D13 adopted (UM-OQ-1), the counter reset belongs to Entitlements. It deletes `quota:usage:{tenant}:llm_token_quota_monthly:{YYYY-MM}` in its `TenantConverted` handler, as it offered under PF-2, and rewrites the ceiling with `S = 0`. This service only waits for the read-back. Who resets is settled. Whether anyone resets is still Product's decision (UM-OQ-8).
 
 ### 8.9 Suspension, reactivation, offboarding and purge (HLD §8.8, §8.9)
 
@@ -1238,24 +1233,14 @@ RTO 30 minutes, RPO 5 minutes (HLD §13.1). Alerts: ingest lag, render latency, 
 
 ### 8.11 Reconciliation against the provider invoice (HLD §5.3, UM-O2)
 
-Phase 1 is operator-triggered. Operating model agreed with Finance (UM-OQ-13, 30 Nov 2026):
+Phase 1 is operator-triggered. Finance places the model provider's monthly usage export (Bedrock usage by model and day) in the reconciliation bucket; an operator starts UM-O2. The run:
 
-| Question | Decision |
-|---|---|
-| Source | **AWS Bedrock Cost and Usage Report (CUR)**, authoritative. A manual export only as contingency during an outage or reporting issue (`source_kind: manual`) |
-| Format | CSV, UTF-8, header row, one record per day and model |
-| Who places it | Finance Operations, after reviewing the closed month's CUR data |
-| When | By the **5th calendar day** of the month, for the preceding month |
-| Model mapping | `PROVIDER_MODEL_MAP`, jointly maintained and approved by Finance, Usage & Metering and the AI team. A new provider model is mapped before it is used for reconciliation |
-
-An operator starts UM-O2 once the file is in place. The run:
-
-1. Parses the export into tokens per `backend` per day (mapping provider model ids to `backend` values through `PROVIDER_MODEL_MAP`). A provider model id with no mapping is never dropped or guessed: the run writes an `unmapped_model` finding (flagged `over_threshold`) with its tokens, and ends `completed` but not usable for sign-off until the map is extended and the month re-run with a new `source_ref`.
+1. Parses the export into tokens per `backend` per day (mapping provider model ids to `backend` values through `PROVIDER_MODEL_MAP`).
 2. Sums `usage_events` (all payers, `late` included) for the same month by `backend` and day.
-3. Writes a finding per key; `over_threshold` when `|delta| > RECON_DELTA_PCT` (2 %) of the provider figure **or** `> RECON_DELTA_TOKENS` (1,000,000), whichever is met (FN-1, approved by Finance; review after two completed quarters of reconciliation data). The percentage catches material variances at small volumes; the absolute bound stops large months masking large token differences.
+3. Writes a finding per key; `over_threshold` when `|delta| > RECON_DELTA_PCT` (2 %) of the provider figure or `> RECON_DELTA_TOKENS` (1,000,000).
 4. Sets `commercial_usage_metering_reconciliation_delta_tokens`; writes one AL-5 `platform_tenant` entry.
 
-Runs and findings are kept indefinitely (CD-14) with the month-end finance records. Findings are not attributed to tenants: the provider does not know tenants. An operator investigates (collector restarts, forwarder gaps, DLQ contents) and, where a tenant attribution is established, records a correction (§8.12). Phase 2 automates the export fetch.
+Findings are not attributed to tenants: the provider does not know tenants. An operator investigates (collector restarts, forwarder gaps, DLQ contents) and, where a tenant attribution is established, records a correction (§8.12). Phase 2 automates the export fetch.
 
 ### 8.12 Metering corrections (ENT-D11)
 
@@ -1510,7 +1495,7 @@ Structured JSON through `platform-gincommon` with `trace_id`, `tenant_id`, `requ
 | `INGEST_REQUIRE_PAYER` | `false` | `true` once the AI team sends `x-payer` (§7.3.1) |
 | `TASK_CLASS_MAP` | AI team's published mapping | §7.3.1 |
 | `RAW_USAGE_RETENTION_MONTHS` | `13` | §15 |
-| `RECON_DELTA_PCT` / `RECON_DELTA_TOKENS` / `PROVIDER_MODEL_MAP` | `2` / `1000000` (FN-1, approved by Finance) / — (three-party approved map) | §8.11 |
+| `RECON_DELTA_PCT` / `RECON_DELTA_TOKENS` / `PROVIDER_MODEL_MAP` | `2` / `1000000` / — | §8.11 |
 | `GATEWAY_USAGE_QUEUE_URL`, `ENTITLEMENT_USAGE_QUEUE_URL`, `TENANT_USAGE_QUEUE_URL`, `MEMBERSHIP_USAGE_QUEUE_URL` | — | Consumers |
 | `ENTITLEMENT_EVENTS_TOPIC_ARN` | — | Subscription target (D-5) |
 | `SNS_TOPIC_USAGE_EVENTS_ARN`, `GLUE_REGISTRY` (`usage-events`) | — | Producer |
@@ -1520,7 +1505,7 @@ Structured JSON through `platform-gincommon` with `trace_id`, `tenant_id`, `requ
 | **Feature flags** | | |
 | `FEATURE_LIMIT_RENDER` | `false` | Writes to the `gateway_model_tier` and `ingress_api` enforcement points. It never governs the token ceiling, which this service never writes in either mode (USG-INV-12). Off until the configuration APIs exist and AI-1 passes on a cluster. While off, desired state is computed and drift is reported, the token read-back still runs, nothing is written, and no restore is emitted |
 | `FEATURE_ADDON_DRAWDOWN` | `false` | ENT-I3 calls and UM-I2. Requires EN-4 (`addon_balance` on ENT-I1); while off, `addon_consumed` is 0 and the close makes no ENT-I3 call. Must be `true` before Billing's `FEATURE_TOKEN_ADDONS=true` |
-| `FEATURE_CONVERSION_RESET` | `true` | §8.8. P-6 Option B (Product, 30 Nov 2026). Must equal Entitlements' flag; `false` only as a joint rollback |
+| `FEATURE_CONVERSION_RESET` | `false` | §8.8 (E-7 / P-6) |
 | `FEATURE_QUOTA_EVENTS` | `true` | Emit warning / exceeded / restored |
 
 ---
@@ -1608,7 +1593,7 @@ Layers as Entitlements: `test/unit` (mocks, no Docker), `test/postgres` (testcon
 | Close | 50 tenants close in < 5 min against stubs; resumable from `closing` | §8.6 |
 | Close | Watermark not reached in 30 min → close with `ingest_complete=false`; late re-close later | §8.6 step 2 |
 | Close | `UsagePeriodClosed` validates against Billing's consumed schema (contract test) | BL-OQ-24 |
-| Conversion | Both values of `FEATURE_CONVERSION_RESET`; with `true`, paid-part drawdowns carry `period_start = converted_at` = envelope `time`, and the expected ceiling after conversion is `V` plus the paid part's `Sc` only | §8.8 |
+| Conversion | Both values of `FEATURE_CONVERSION_RESET` | §8.8 |
 | Purge | `TenantMembershipsPurged` deletes raw and operational rows, keeps `period_totals`, settlements, corrections | §15.2 |
 | API | UM-T1 role and tenant checks; `activation.active` false until ack | §5.4 |
 | RLS | App role cannot read another tenant's rows; `usage_system` used only from sysPool paths | §4.3 |
@@ -1663,14 +1648,14 @@ All data in the active region (Mumbai `ap-south-1` today; UAE later), as HLD §1
 | ~~UM-OQ-3~~ | **Closed rev 0.3** (Entitlements #17): ENT-I3 admits only `commercial-usage-metering` by principal (D-4). This service must run with an Istio sidecar before #17 reaches staging or prod | Entitlements | — |
 | UM-OQ-4 | One name for the Entitlements topic and this service's queue (D-5): proposed HLD names `entitlement-events` / `entitlement-usage-q` | Commercial TL | Queue IaC |
 | UM-OQ-5 | **Entitlements side built rev 0.3** (#19, `FEATURE_ADDON_EXPIRY_SETTLEMENT` off; key per attempt, §8.7). Remaining: this service serves UM-I2 with `FEATURE_ADDON_DRAWDOWN` on and confirms it per environment | Usage & Metering | Correct mid-month expiry |
-| ~~UM-OQ-6~~ | **Closed rev 0.3** (Platform edge, with CD-61): counter schema confirmed, read-only user issued, retention ≥ 7 days after month end, direct read preferred (§18.3). PE-1 agreed: if CD-60 is shared, the one principal also reads the token ceilings and retention covers the token counters. Only the CD-60 sizing outcome is outstanding | Platform edge | — |
-| ~~UM-OQ-7~~ | **Closed rev 0.3: UM-D1 confirmed by Finance and Product**, no change (§8.5) | Commercial (Product, Finance) | — |
-| ~~UM-OQ-8~~ | **Closed rev 0.3: Product chose Option B, reset at conversion (P-6).** Entitlements resets (UM-OQ-1); both services enable `FEATURE_CONVERSION_RESET` (§8.8) | Product | — |
-| UM-OQ-9 | Add UM-O3 to UM-O7 to the IAM gateway operator-route catalogue and AuthZ's OP-G4 test; operator routes on provider `platform` (UM-b). **AuthZ half done rev 0.3** (branch `test/usage-metering-op-g4`, AuthZ LLD 1.55, not yet merged): no code change, the `/api/v1/operator/` prefix already gives UM-O1 to UM-O7 the header contract; unit and e2e tests pin allow, role-deny and malformed-tenant-deny for all seven. Platform edge accepted UM-O3 to UM-O7 into the gateway route catalogue on the `platform` JWT provider (30 Nov 2026). **OP-G2 scheduled** (PE-2, 30 Nov 2026). Sequence: catalogue to development → AuthZ policy publication for UM-O3 to UM-O7 → OP-G4 through the gateway → test/integration → pre-production → production after OP-G2. Remaining: Platform edge's dated rollout schedule (next gateway planning update) and the run itself | Commercial + IAM (AuthZ) + Platform edge (OP-G2) | Operator routes |
+| UM-OQ-6 | API request counts (D-7): Platform edge confirms the ingress counter schema (`quota:usage:{tenant}:api_request_budget_monthly:{YYYY-MM}` or envoyproxy/ratelimit's own) and a read-only Valkey user; `quota-reset` clears month M−2 (done, Entitlements #17); the Rate Limit Service (AI team, Platform edge) keeps counters ≥ 7 days after period end, since it creates them. Alternative: an ingress access-log feed through the collector | Platform edge + AI team | Exact API totals |
+| UM-OQ-7 | Confirm UM-D1 (base at computation time applies to the whole period, §8.5) | Commercial (Product, Finance) | — (default applies) |
+| UM-OQ-8 | Conversion counter reset (E-7 / P-6): `FEATURE_CONVERSION_RESET` follows Product's decision on **whether** to reset. **Who** resets is settled by UM-OQ-1: Entitlements | Product | — |
+| UM-OQ-9 | Add UM-O3 to UM-O7 to the IAM gateway operator-route catalogue and AuthZ's OP-G4 test; operator routes on provider `platform` (UM-b). **AuthZ half done rev 0.3** (branch `test/usage-metering-op-g4`, AuthZ LLD 1.55, not yet merged): no code change, the `/api/v1/operator/` prefix already gives UM-O1 to UM-O7 the header contract; unit and e2e tests pin allow, role-deny and malformed-tenant-deny for all seven. Remaining: Platform edge's gateway catalogue entries and OP-G2, then the through-the-gateway OP-G4 run | Commercial + IAM (AuthZ) + Platform edge (OP-G2) | Operator routes |
 | UM-OQ-10 | Audit Log: admit `cluster.local/ns/commercial/sa/commercial-usage-metering` to AL-5; confirm `commercial.cross_tenant_job.ran`; add `commercial.usage.corrected` (tier `security_3y`). **Answered rev 0.3:** all three built (Audit Log LLD 0.42, unreleased); actor and target agreed (§10.6). Remaining: the release tag | IAM (Audit Log) | Production jobs; UM-O4 |
-| UM-OQ-11 | **Ingress half agreed rev 0.3** (Platform edge, §18.2); the Gateway allow-list half is open with the AI team. Configuration API contracts for the ingress rate-limit service (API budget and rate; tokens no longer, UM-OQ-1) and the Gateway model allow-list, including the acknowledgement endpoint and the representation of "unlimited" (§18.2) | AI team | `FEATURE_LIMIT_RENDER` |
+| UM-OQ-11 | Configuration API contracts for the ingress rate-limit service (API budget and rate; tokens no longer, UM-OQ-1) and the Gateway model allow-list, including the acknowledgement endpoint and the representation of "unlimited" (§18.2) | AI team + Platform edge | `FEATURE_LIMIT_RENDER` |
 | UM-OQ-12 | Usage feed: topic name and schema (LD-104), `x-payer` sent (CD-40), `x-correlation-id` on long-form calls (Worker Pool), batching format, forwarder ownership (CD-57) | AI team | Production ingest; `INGEST_REQUIRE_PAYER` |
-| UM-OQ-13 | Provider usage export format and delivery for reconciliation. **Decided by Finance rev 0.3** (§8.11): Bedrock CUR, CSV, Finance Operations by the 5th, manual only as contingency. Closes when (1) one full month's sample export is in the bucket, (2) `PROVIDER_MODEL_MAP` is documented and approved by Finance, Usage & Metering and the AI team, (3) a successful UM-O2 run on that sample is demonstrated. The CSV's exact column names come with the sample | Finance + AI team + Usage & Metering | UM-O2 |
+| UM-OQ-13 | Provider usage export format and delivery for reconciliation (Bedrock cost and usage report vs. manual export) | Finance + AI team | UM-O2 |
 | **UM-OQ-14** | **Explicit unlimited ceiling (D-11).** Entitlements deletes the ceiling key for an unlimited tenant today (`SetQuotaCeiling(nil)` → `DEL`), and fail-closed would then deny that tenant. Entitlements to write a sentinel instead (proposed: the string `unlimited`) and to refresh it like any other value. The Rate Limit Service to treat the sentinel as no limit, and a key that is absent as `ENTITLEMENT_UNAVAILABLE` | Entitlements + AI team | Rate Limit Service fail-closed go-live; token restores for unlimited tenants |
 | **UM-OQ-15** | **Ceiling includes `+ S` (D-11, §8.5).** Entitlements to publish `V + Sc`, where `Sc` = Σ covered `tokens_consumed` of the ENT-I3 drawdowns with the open `period_start` (covered, not reported, so a shortfall gives no headroom). It must rewrite the ceiling on subscription start, plan change, add-on settlement, trial conversion, renewal and correction, and reset `S` to 0 at the month rollover. The write must be retried rather than best-effort (CACHE-1) now that the key is authoritative | Entitlements | `FEATURE_ADDON_DRAWDOWN` with mid-period settlements (UM-I2) |
 | **UM-OQ-16** | **Rate Limit Service fail-closed contract (§18.2.1).** The AI team confirms: on a missing ceiling, one immediate refresh and re-read; if it is still missing, deny with `ENTITLEMENT_UNAVAILABLE` (retryable) and emit a metric. This is distinct from CD-57 fail-open when the rate-limit service itself is down | AI team | Token restores (§13.4) |
@@ -1695,7 +1680,7 @@ All data in the active region (Mumbai `ap-south-1` today; UAE later), as HLD §1
 
 | # | Decision |
 |---|---|
-| UM-D1 | Add-on consumption uses the base at computation time for the whole period; reported amounts are never reduced (§8.5). **Confirmed by Finance and Product, 30 Nov 2026** |
+| UM-D1 | Add-on consumption uses the base at computation time for the whole period; reported amounts are never reduced (§8.5) |
 | UM-D2 | Token limit = ENT-I1 value + add-on tokens settled this period (§8.5). Since UM-OQ-1, Entitlements publishes it and this service uses it as the expected value for the read-back check |
 | UM-D3 | Suspended tenants are frozen, not rendered to zero (§8.9) |
 | UM-D4 | Conversion restore is `cause: window_reset` with `detail: conversion` (no enum change, §7.2.3) |
@@ -1806,14 +1791,7 @@ HLD §10.2 decides configuration rewrite (CD-58) and §11.3 names "the Model Gat
 | Remove tenant | `DELETE /v1/{domain}/tenants/{tenant_id}` | `202 {revision}` |
 | Revision status | `GET /v1/{domain}/revisions/{revision}` | `{revision, replicas: [{id, active_revision}], active_everywhere: bool}` |
 | Read back | `GET /v1/{domain}/tenants/{tenant_id}` | The entry as the enforcement point holds it |
-Rules the adapter relies on: an upsert is idempotent; an entry with `budget: null` means **no API budget** and is explicit, never the absence of an entry; a tenant with **no entry** is refused (default descriptor 0) — never unlimited and never a plan default; `rps` is always finite; the window is the UTC calendar month (HLD §10.2 "supported by flag"). The counter-reset operation is gone: since UM-OQ-1 the token counter reset at conversion belongs to Entitlements (§8.8). **Ingress domain agreed by Platform edge (UM-OQ-11, 30 Nov 2026)**, as written above:
-- All four operations are accepted, and every rule is confirmed, including `RUNTIME_WATCH_ROOT=false`.
-- A revision is active only when every rate-limit replica reports it. `GET /v1/ingress/revisions/{revision}` returns `active_everywhere: true` at that point, and this service treats that as the acknowledgement for `TenantQuotaRestored` (A-1).
-- `revision` is an integer, for example `451`. It is stored as text in `render_applies.remote_revision`, so the allow-list API can use another form.
-
-The `gateway` domain (model allow-list) is still to be agreed with the AI team.
-
-If the platform cannot expose such an API, the fallback is a ConfigMap rewrite by this service with read-back from the rate-limit service's debug endpoint — it needs cross-namespace RBAC and is not preferred.
+Rules the adapter relies on: an upsert is idempotent; an entry with `budget: null` means **no API budget** and is explicit, never the absence of an entry; a tenant with **no entry** is refused (default descriptor 0) — never unlimited and never a plan default; `rps` is always finite; the window is the UTC calendar month (HLD §10.2 "supported by flag"). The counter-reset operation is gone: since UM-OQ-1 the token counter reset at conversion belongs to Entitlements (§8.8). If the platform cannot expose such an API, the fallback is a ConfigMap rewrite by this service with read-back from the rate-limit service's debug endpoint — it needs cross-namespace RBAC and is not preferred.
 
 #### 18.2.1 Gateway token ceiling (ENT-D13, UM-OQ-1) — contract this service relies on
 
@@ -1834,12 +1812,6 @@ Fail-open would allow unlimited spend, abuse during provisioning races, and quot
 ### 18.3 Ingress API counter source and ceiling reader (D-7, UM-OQ-6)
 
 Phase 1 adapter `valkey_ent_d13`: read-only `MGET` of `quota:usage:{tenant_id}:api_request_budget_monthly:{YYYY-MM}` (the ENT-D13 key schema in Entitlements' `valkey/cache.go`) on the rate-limit Valkey. The same read-only ACL user reads the token ceilings for §8.4.1: `+mget +get ~quota:usage:* ~quota:tenant:*:llm_token_quota_monthly`, and no write command. If Platform edge's rate-limit service keeps its own key schema, only this adapter changes.
-
-**Agreed with Platform edge (UM-OQ-6, CD-61, 30 Nov 2026):**
-- **Schema:** confirmed. A future change comes with a compatibility period and an adapter update; keys are never changed in place.
-- **Access:** an OpenBao-managed read-only credential. Platform edge offered `+get +mget ~quota:usage:*`. If CD-60 settles on the shared deployment, one principal serves both reads, so it must also carry `~quota:tenant:*:llm_token_quota_monthly` for the ceiling read-back (§8.4.1). **Agreed by Platform edge (PE-1, 30 Nov 2026)** for the shared outcome. If CD-60 ends with separate deployments, Platform edge keeps `+get +mget ~quota:usage:*` and the AI team issues the ceiling read on its own Valkey. Until the credential is issued, the ceiling check reports `ceiling_reads_total{outcome="error"}` and raises no mismatch.
-- **Retention:** counters stay readable for at least 7 days after month end. Cleanup may follow. Entitlements' M−2 delete is unchanged. Platform edge confirmed (PE-1) that this covers every monthly counter on the shared Valkey, `api_request_budget_monthly` **and** `llm_token_quota_monthly`. If CD-60 is shared, AI-V3 is satisfied.
-- **Source:** the direct read stays the Phase 1 source. Platform edge prefers it to the access-log feed.
 
 ### 18.4 AI team usage feed (CD-11, CD-57)
 
@@ -1927,14 +1899,7 @@ Open the run's findings by backend and day; compare with collector restarts, for
 
 ### 20.7 On-call
 
-Commercial on-call owns this service. Escalation follows ownership of the failing component (Platform edge, 30 Nov 2026):
-
-| Component | Escalate to |
-|---|---|
-| Usage feed, Gateway, AI token enforcement policy | AI team (LD-102) |
-| Ingress API rate limits, gateway routing integration | Platform edge |
-| Shared rate-limit Valkey availability (CD-60) | Platform Infrastructure |
-| ENT-I1, ENT-I3, the token ceiling value | Entitlements |
+Commercial on-call owns this service. Escalation: AI team for the feed and the Gateway (LD-102), Platform edge for the ingress rate limits, Entitlements for ENT-I1 / ENT-I3.
 
 ---
 
