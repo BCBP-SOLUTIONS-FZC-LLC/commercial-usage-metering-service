@@ -29,6 +29,8 @@ TEST_HELM_PKGS     := ./test/helm/...
 
 # White-box (package-internal) tests included in unit runs.
 TEST_INTERNAL_PKGS := ./cmd/server/... \
+                      ./cmd/migrate/... \
+                      ./internal/adapter/outbound/postgres/... \
                       ./internal/adapter/inbound/http/...
 
 # Every test/postgres/*.go test func calls t.Parallel() and spins its own
@@ -112,7 +114,8 @@ help:
 	@echo "  make test-smoke          - CI-only image gate: startup-check"
 	@echo "  make race                - all tests with -race flag"
 	@echo "  make run                 - run the server locally (go run)"
-	@echo "  make build               - compile all 6 binaries to bin/"
+	@echo "  make migrate             - apply migrations to DATABASE_MIGRATE_URL"
+	@echo "  make build               - compile server and migrate to bin/"
 	@echo "  make cover               - coverage HTML report"
 	@echo "  make cover-func          - coverage summary by function"
 	@echo "  make ci                  - tidy + fmt-check + vet + lint + arch-lint + check-metrics + test-ci + build"
@@ -327,6 +330,12 @@ run:
 	@-lsof -ti :$${HTTP_PORT:-8080} | xargs kill -9 2>/dev/null; true
 	bash -c 'set -a && source .env && set +a && BUILD_VERSION=$(BUILD_VERSION) $(GO) run ./cmd/server'
 
+# migrate: apply the library schemas and domain migrations to the database in
+# DATABASE_MIGRATE_URL (usage_migrate, direct Postgres; see .env-example).
+.PHONY: migrate
+migrate:
+	bash -c 'set -a && source .env && set +a && $(GO) run ./cmd/migrate'
+
 # -----------------------------
 # BUILD
 # -----------------------------
@@ -336,6 +345,7 @@ build:
 	@echo "Building binaries..."
 	@mkdir -p bin
 	$(GO) build -ldflags "-X main.buildVersion=$(BUILD_VERSION)" -o bin/server ./cmd/server
+	$(GO) build -ldflags "-s -w" -o bin/migrate ./cmd/migrate
 	@echo "Verifying library packages compile..."
 	$(GO) build ./internal/...
 

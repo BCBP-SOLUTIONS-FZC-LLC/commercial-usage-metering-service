@@ -1,7 +1,8 @@
 // Package main is the composition root of the api process (LLD §3): HTTP
 // routes, the low-volume consumers, the outbox runner and the audit drainer.
-// P0 wires the HTTP surface, health endpoints, metrics and graceful shutdown;
-// each later phase adds its dependencies here.
+// Built so far: the HTTP surface, health endpoints, metrics, graceful
+// shutdown (P0) and the usage_app pool behind /readyz (P1). Each later phase
+// adds its dependencies here.
 package main
 
 import (
@@ -16,12 +17,14 @@ import (
 	"github.com/gin-gonic/gin"
 
 	httpadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/inbound/http"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres"
 
 	// Registers the Swagger spec with the swag runtime for the UI handler.
 	_ "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/docs/swagger"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgmetrics"
 )
 
 // buildVersion is injected with -ldflags at build time.
@@ -31,6 +34,8 @@ const (
 	serviceName      = "commercial-usage-metering"
 	requestTimeout   = 30 * time.Second
 	httpDrainTimeout = 30 * time.Second
+	poolOpenTimeout  = 15 * time.Second
+	poolDrainTimeout = 10 * time.Second
 )
 
 func main() {
@@ -65,8 +70,30 @@ func main() {
 		panic("init tracing: " + err.Error())
 	}
 
+	// platform_db_* pool metrics, with the service identity labels.
+	_ = gincommon.ObservabilityMiddlewares(cfg)
+	pgWarnings, err := pgmetrics.InitWithIdentity(pgmetrics.IdentityFromLabels(gincommon.MetricsConstLabels()), gincommon.MetricsRegisterer())
+	for _, w := range pgWarnings {
+		log.Warn("platform-pgcommon metric disabled", map[string]interface{}{"metric": w.Metric, "error": w.Error()})
+	}
+	if err != nil {
+		log.Error("init platform-pgcommon metrics", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+
+	// usage_app pool (RLS). No tenant is bound until the tenant routes arrive
+	// (P6): a context without one binds none, and RLS admits no row.
+	openCtx, cancelOpen := context.WithTimeout(context.Background(), poolOpenTimeout)
+	pool, err := postgres.NewAppPool(openCtx, nil, log)
+	cancelOpen()
+	if err != nil {
+		log.Error("open app pool", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig: cfg,
+		Readiness: map[string]httpadapter.Pinger{"postgres": postgres.Pinger{Pool: pool}},
 		Docs: httpadapter.DocsConfig{
 			Enabled:   envBool("DOCS_ENABLED", isDevLikeAppEnv(appEnv)),
 			AuthToken: os.Getenv("DOCS_AUTH_TOKEN"),
@@ -116,6 +143,11 @@ func main() {
 	}
 	if err := metricsServer.Shutdown(ctx); err != nil {
 		log.Error("metrics shutdown error", map[string]interface{}{"error": err.Error()})
+	}
+	poolCtx, cancelPool := context.WithTimeout(context.Background(), poolDrainTimeout)
+	defer cancelPool()
+	if err := pool.DrainAndClose(poolCtx); err != nil {
+		log.Error("pool drain error", map[string]interface{}{"error": err.Error()})
 	}
 	shutdownTracing()
 	if err := gincommon.Shutdown(log); err != nil {

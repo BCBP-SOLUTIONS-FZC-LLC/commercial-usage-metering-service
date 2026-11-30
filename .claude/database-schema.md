@@ -1,0 +1,82 @@
+# Database schema (built in P1)
+
+Database `usage`. Design: LLD §4. Migrations: `internal/adapter/outbound/postgres/migrations/`, applied by `postgres.MigrateSchema` (the `cmd/migrate` Helm hook, `make migrate` locally) as **usage_migrate**, which owns every domain object.
+
+## Order of application (departs from LLD §4.4; LLD revision proposed)
+
+1. `outbox.ApplySchema` → `outbox_events`, `outbox_dead_letters` (table `outbox_migrations`)
+2. `inbox.ApplySchema` → `processed_events` (table `inbox_migrations`)
+3. `auditoutbox.ApplySchema` → `pending_audit_entries` (its own migrations table)
+4. Domain migrations (table `pgcommon_migrations`):
+   - `000001_initial_schema`: enums, all §4.2 tables, RLS, grants, the `usage_events` partitions for the current month and the next three plus `usage_events_default`
+   - `000002_platform_tables`: RLS on `pending_audit_entries` and the grants on the library tables
+
+A migration on `origin/main` is never edited (the guard hook blocks it). Add `NNNNNN_<name>.{up,down}.sql`.
+
+## Roles (LLD §4.1)
+
+| Role | Created by | Use |
+|---|---|---|
+| `usage_app` | IaC (`scripts/init-db.sql` locally) | App pool, RLS enforced, tenant bound per transaction |
+| `usage_system` | IaC | sysPool (BYPASSRLS): ingest, worker, jobs, non-tenant operator routes. Only `internal/adapter/outbound/postgres/syspool` opens it; arch-lint keeps it out of `adapters_inbound` |
+| `usage_migrate` | IaC | DDL. Owns the schema. Needs `CREATE` on schema `public` |
+
+`btree_gist` is created by IaC (`init-db.sql` locally); 000001 re-declares it `IF NOT EXISTS`.
+
+## RLS (extends LLD §4.3; LLD revision proposed)
+
+`tenant_metering`, `usage_periods`, `usage_events`, `usage_counters`, `period_totals`, `addon_settlements`, `limit_sync_state`, `quota_event_log`, `usage_corrections` and `pending_audit_entries`: ENABLE and FORCE, policy `tenant_isolation` with `USING` and `WITH CHECK` `tenant_id = usage_current_tenant()`.
+
+`usage_current_tenant()` returns `app.tenant_id` as a uuid, or NULL when it is unset, empty, malformed or the nil UUID. RLS therefore **fails closed**, and the nil UUID is never a tenant (HLD §11.4). `pending_audit_entries` also admits `platform_tenant` (`…00b1`) on write only (platform-audit README §2).
+
+**For P6:** RLS fails closed by returning no rows, not by raising an error. A repository that forgets to bind a tenant therefore reads empty data. Tenant-scoped repositories must refuse to run without a bound tenant.
+
+The app pool binds the tenant through pgcommon (`set_config('app.tenant_id', …, true)`, PgBouncer mode). `postgres.AppPoolConfig` binds nothing for a context without a tenant or with the nil UUID.
+
+## Grant matrix
+
+`test/postgres` `TestGrants_MatchTheMatrix` pins this exactly; a missing **or extra** privilege fails.
+
+| Table | usage_app | usage_system |
+|---|---|---|
+| `tenant_metering`, `usage_periods`, `usage_counters`, `limit_sync_state` | S I U | S I U D |
+| `usage_events` | S | S I D (UE-2: never U) |
+| `usage_events_default` | — | S (partition-missing check) |
+| `period_totals` | S I | S I (USG-INV-9: never U, D) |
+| `addon_settlements` | S I U | S I U (never D) |
+| `quota_event_log` | S I | S I D |
+| `usage_corrections` | S I, U(`applied_revision`) | S I, U(`applied_revision`) |
+| `idempotency_records` | S I | S I D |
+| `purged_tenants` | S | S I |
+| `render_applies`, `reconciliation_runs` | — | S I U |
+| `reconciliation_findings`, `trial_usage_reports` | — | S I |
+| `outbox_events` | I, S(`ordering_key`, `published_at`), USAGE on `outbox_events_ordering_seq` | S I U D, USAGE on the sequence |
+| `outbox_dead_letters` | — | S I U D |
+| `processed_events` | — (consumers claim on the sysPool) | S I D |
+| `pending_audit_entries` | S I | S I U D (drainer) |
+
+Functions: `usage_current_tenant()` EXECUTE to both roles; `usage_ensure_event_partitions(date, int)` (SECURITY DEFINER) EXECUTE to `usage_system` only.
+
+## Invariants enforced by the database
+
+| Invariant | How |
+|---|---|
+| UP-1 one open period, no overlap | `uq_usage_periods_one_open` partial unique index; `usage_periods_no_overlap` EXCLUDE (gist) |
+| `month` = month of `period_start` | CHECK |
+| UE-1 dedupe key, stable partition | PK `(month, call_id)`; CHECK `month` = month of `occurred_at` |
+| UE-2 insert-only events | no UPDATE grant |
+| UE-3 missing partition | `usage_events_default` |
+| TM-2 offboarded terminal | trigger `usage_offboarded_is_terminal` |
+| `record_version`, `updated_at` | triggers `usage_bump_record_version`, `usage_set_updated_at` |
+| PT-1, PT-3, USG-INV-9 | grants |
+| PT-2 | CHECKs `addon_consumed ≤ addon_capacity`, `≥ addon_settled_mid` |
+| USG-INV-8 | `addon_settlements.request_id` UNIQUE; `tokens_reported > 0`; `recorded` ⇔ `recorded_at` |
+| §4.2.7 (ENT-D13), supports USG-INV-12 | `gateway_tokens` never has `applied_apply_id`; `render_applies.target <> 'gateway_tokens'`; `observed_*` only for `gateway_tokens` |
+
+Not in the database (enforced by the code that writes, in later phases): TM-1 (`entitlement_version` only increases: a lower version is discarded, not an error), UP-2/UP-3 transitions.
+
+## Partitions
+
+`usage_ensure_event_partitions(p_from, p_months)` creates `usage_events_YYYY_MM` for 1..24 months from `p_from`, idempotently. Creating a month whose rows already sit in `usage_events_default` fails.
+
+**For P7:** `partition-maintenance` must drop expired partitions (13 months) and move rows out of `usage_events_default`. Both need DETACH, ATTACH or DROP, which only the owner can do, so P7 adds a migration with SECURITY DEFINER functions (`search_path = pg_catalog, pg_temp`, schema-qualified names, EXECUTE to `usage_system` only).

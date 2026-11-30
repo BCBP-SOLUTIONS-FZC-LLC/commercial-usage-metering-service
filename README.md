@@ -4,25 +4,26 @@ Usage & Metering service for the Commercial domain. It counts each tenant's mete
 
 - **Design:** [`docs/lld/commercial-lld-usage-metering-service.md`](docs/lld/commercial-lld-usage-metering-service.md) (rev 0.5, approved), on Commercial HLD v0.73.
 - **Build plan:** [`docs/usage-metering-implementation-prompt.md`](docs/usage-metering-implementation-prompt.md), phases P0 to P8.
-- **Status:** P0 (scaffold). See [CHANGELOG.md](CHANGELOG.md).
+- **Status:** P0 (scaffold) and P1 (schema, RLS, migrations). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 
 ```bash
 make setup       # .env from .env-example; git hooks
 make docker-up   # Postgres + PgBouncer + Valkey + floci
+make migrate     # apply the schema (usage_migrate)
 make run         # api on :8080, metrics on :9090
 make ci          # what CI runs
 ```
 
 Private modules (`platform-*`) need `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC/*` and an SSH key registered with the org. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Endpoints (P0)
+## Endpoints
 
 | Path | Purpose |
 |---|---|
 | `GET /livez` | Process liveness |
-| `GET /readyz` | Readiness (DB pool from P1) |
+| `GET /readyz` | Readiness: the `usage_app` pool reaches Postgres |
 | `GET /metrics` (port 9090) | Prometheus |
 | `GET /swagger/index.html` | API docs (dev; token-guarded elsewhere) |
 
