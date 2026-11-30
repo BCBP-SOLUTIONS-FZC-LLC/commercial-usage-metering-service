@@ -203,7 +203,8 @@ CREATE TABLE usage_counters (
   used_tenant          bigint NOT NULL DEFAULT 0 CHECK (used_tenant >= 0),
   used_platform        bigint NOT NULL DEFAULT 0 CHECK (used_platform >= 0),
   calls                bigint NOT NULL DEFAULT 0 CHECK (calls >= 0),
-  evaluated_limit      bigint,                                  -- NULL = unlimited
+  evaluated            boolean NOT NULL DEFAULT false,          -- false until first evaluated (§8.3); then evaluated_limit NULL = unlimited
+  evaluated_limit      bigint,                                  -- NULL = unlimited (when evaluated)
   state                quota_state NOT NULL DEFAULT 'none',
   restore_pending      boolean NOT NULL DEFAULT false,
   restore_cause        text CHECK (restore_cause IN ('window_reset', 'limit_raised')),

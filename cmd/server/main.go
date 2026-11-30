@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	httpadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/inbound/http"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres"
 
 	// Registers the Swagger spec with the swag runtime for the UI handler.
@@ -70,8 +71,10 @@ func main() {
 		panic("init tracing: " + err.Error())
 	}
 
-	// platform_db_* pool metrics, with the service identity labels.
+	// Metrics: this service's Tier 3 set, and platform_db_* pool metrics,
+	// with the service identity labels.
 	_ = gincommon.ObservabilityMiddlewares(cfg)
+	metrics.Register()
 	pgWarnings, err := pgmetrics.InitWithIdentity(pgmetrics.IdentityFromLabels(gincommon.MetricsConstLabels()), gincommon.MetricsRegisterer())
 	for _, w := range pgWarnings {
 		log.Warn("platform-pgcommon metric disabled", map[string]interface{}{"metric": w.Metric, "error": w.Error()})

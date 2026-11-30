@@ -60,6 +60,26 @@ def parse_go_metrics(filepath):
                 "file": filepath,
             })
 
+    # gincommon call style: gincommon.NewCounterVec(reg, "name", "help" [+ "help"…], [buckets,] "label", …)
+    for constructor, metric_type in CONSTRUCTOR_MAP.items():
+        pattern = rf'gincommon\.{constructor}\(\s*\w+\s*,\s*"([^"]+)"\s*,(.*?)\)\)'
+        for m in re.finditer(pattern, content, re.DOTALL):
+            name, rest = m.group(1), m.group(2)
+            # Help is the first string or string concatenation; labels follow it.
+            help_m = re.match(r'\s*((?:"[^"]*"\s*\+?\s*)+),?(.*)', rest, re.DOTALL)
+            help_text, tail = "", rest
+            if help_m:
+                help_text = "".join(re.findall(r'"([^"]*)"', help_m.group(1)))
+                tail = help_m.group(2)
+            tail = re.sub(r'\[\][^}]*\{[^}]*\}', '', tail)  # drop bucket slices
+            metrics.append({
+                "name": name,
+                "type": metric_type,
+                "help": help_text,
+                "labels": re.findall(r'"([^"]+)"', tail),
+                "file": filepath,
+            })
+
 
 if not os.path.isdir(METRICS_DIR):
     print("[]")

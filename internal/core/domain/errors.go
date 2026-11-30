@@ -1,0 +1,31 @@
+package domain
+
+import "errors"
+
+// Entitlements call outcomes (LLD §8.4 step 2, §18.1). Callers branch on these
+// with errors.Is; the adapter wraps them with the HTTP detail.
+var (
+	// ErrTenantUnknown: ENT-I1 answered 404 NOT_FOUND. The tenant is unknown
+	// to Entitlements or not computed yet: render nothing, keep what exists.
+	ErrTenantUnknown = errors.New("entitlements: tenant unknown")
+
+	// ErrEntitlementsUnavailable: 5xx, timeout, transport, an unexpected 3xx;
+	// for ENT-I3 also 409/408/429, a 4xx outside the contract, and an
+	// untrustworthy 201. Retry later, with the same request id for ENT-I3
+	// (USG-INV-6, USG-INV-8).
+	ErrEntitlementsUnavailable = errors.New("entitlements: unavailable")
+
+	// ErrEntitlementsRejected: ENT-I1 any 4xx but 404 NOT_FOUND; ENT-I3 400,
+	// 401, 403, 404, 405. A defect in this service's call or its admission;
+	// never retried. An ENT-I3 settlement becomes failed (§4.2.6).
+	ErrEntitlementsRejected = errors.New("entitlements: request rejected")
+
+	// ErrInvalidEntitlements: ENT-I1 answered 200 with a body that breaks the
+	// contract (for example a null api_rate_limit_rps, CD-2). Nothing is
+	// rendered from it.
+	ErrInvalidEntitlements = errors.New("entitlements: invalid effective set")
+)
+
+// ErrInvalidTransition is returned for a period status change the state
+// machine does not allow (UP-3).
+var ErrInvalidTransition = errors.New("period: invalid status transition")

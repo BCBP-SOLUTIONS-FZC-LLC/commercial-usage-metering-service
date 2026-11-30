@@ -12,7 +12,7 @@ Guidance for Claude Code in the **Usage & Metering service** (`commercial-usage-
 |---|---|---|
 | P0 | Scaffold: module, `cmd/server` (health, metrics, shutdown), tooling, CI, Helm `api`, `.claude/` | **Built** |
 | P1 | Schema, RLS, grants, partitions, migrations, `cmd/migrate`, app pool and `syspool`, `/readyz` on the pool, migrate hook | **Built** |
-| P2 | Domain; Entitlements client (ENT-I1, ENT-I3) | — |
+| P2 | Domain (periods, quota evaluation §8.3, add-on accounting §8.5, settlement request ids, effective limits); Entitlements client (ENT-I1, ENT-I3); first metric | **Built** |
 | P3 | Usage-feed ingest (`cmd/ingest`); quota events; outbox and inbox | — |
 | P4 | Entitlements events; limit path; token-ceiling read-back; API sampling; lifecycle (`cmd/worker`) | — |
 | P5 | Period close, settlements, UM-I2, `UsagePeriodClosed` (`cmd/jobs`) | — |
@@ -38,6 +38,7 @@ make run            # api on :8080 (HTTP_PORT), metrics on :9090
 make ci             # tidy, fmt-check, vet, lint, arch-lint, check-metrics, test-ci, build
 make test-unit      # no Docker
 make test-postgres  # schema, RLS, grants, invariants (testcontainers)
+make test-integration  # cross-service; the Entitlements contract test skips unless configured
 make test-helm      # chart rules (pod identity; later the access matrix)
 make helm-check     # helm lint + template + kubeconform, three overlays
 make arch-lint      # go-arch-lint (.go-arch-lint.yml)
@@ -53,13 +54,19 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 ## Rules that matter most
 
 - **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
-- **ENT-I3:** deterministic `request_id` (UUID v5 over tenant, period, kind, seq). A `pending` row is written before the call. Retry `409`, `5xx` and timeouts with the **same** id. `400`, `401`, `403`, `404`, `405` set `failed` (LLD §18.1.2).
+- **ENT-I3:** deterministic `request_id` (UUID v5 over tenant, period, kind, seq). A `pending` row is written before the call, and the call always sends the id stored on that row. Retry `409`, `5xx` and timeouts with the **same** id. `400`, `401`, `403`, `404`, `405` set `failed`. Any other 4xx is alerted (`client_error`) but retried (LLD §18.1.2).
 - **ENT-I1:** only `404` with `errorCode: "NOT_FOUND"` is an unknown tenant. `ROUTE_NOT_FOUND`, `405` and other `4xx` are client defects (LLD §8.4 step 2).
 - **Conversion:** `converted_at` is the `TenantConverted` envelope `time`, the moment Entitlements resets at (LLD §8.8). `FEATURE_CONVERSION_RESET=true`.
 - **Operator routes:** re-check `platform_operator` (membership in comma-joined `x-tenant-roles`); `reason` required on UM-O2, UM-O4, UM-O5 (LLD §10.4).
 - **Pod identity:** every pod runs as ServiceAccount `commercial-usage-metering` with `app.kubernetes.io/name: commercial-usage-metering`; workloads differ by `app.kubernetes.io/component` (LLD §13.1). `test/helm` enforces it.
 - **Contracts owned elsewhere are not changed here.** If Entitlements, the AI team or Platform edge code disagrees with the LLD, report it (contract-checker agent).
 - **Open with the AI team:** usage feed (UM-OQ-12) is built against the LLD schema behind a pinned copy and a contract test; the Gateway allow-list renderer (UM-OQ-11) is an interface plus a stub.
+
+## Contract test against a real Entitlements (LLD §18.7)
+
+`test/integration/entitlements_contract_test.go` runs only when `ENTITLEMENTS_CONTRACT_URL` and `ENTITLEMENTS_CONTRACT_DB` (and `ENTITLEMENTS_CONTRACT_TOKEN` for a dev instance) are set; otherwise it skips. To run it, export Entitlements' `origin/main` with `git archive` into a scratch directory (never change their checkout). Then start its `docker compose` stack under another project name, with an override file that remaps the ports and sets `IAM_ORG_BASE_URL` and `TEMPORAL_HOST_PORT=""`. Point the variables at it.
+
+As of Entitlements `75e8bbf`, the ENT-I1 seeded test and the ENT-I3 tests fail because of an Entitlements bug: internal routes never bind the tenant GUC. See [`docs/contract-findings/2026-11-30-entitlements.md`](../docs/contract-findings/2026-11-30-entitlements.md). Don't adapt this service to it.
 
 ## Git
 
