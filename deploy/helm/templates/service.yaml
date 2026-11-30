@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  # Entitlements calls UM-I2 at http://commercial-usage-metering.commercial.svc:8080 (LLD §12).
+  name: {{ include "usage.name" . }}
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "usage.selectorLabels" (dict "ctx" . "component" "api") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+      protocol: TCP

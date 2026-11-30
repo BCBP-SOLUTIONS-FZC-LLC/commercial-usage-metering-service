@@ -1,2 +1,29 @@
 # commercial-usage-metering-service
-Usage &amp; Metering service for the Commercial domain. Collects and aggregates tenant consumption, manages quota utilization, generates threshold and limit events, and distributes effective enforcement configuration to metered platform services.
+
+Usage & Metering service for the Commercial domain. It counts each tenant's metered consumption (LLM tokens through the Model Gateway, API requests through the ingress), raises quota warning, exceeded and restored events, propagates Entitlements' limits to the enforcement points and reads the token ceiling back, closes monthly periods and reports add-on consumption to Entitlements. It never enforces: the Gateway and the ingress do.
+
+- **Design:** [`docs/lld/commercial-lld-usage-metering-service.md`](docs/lld/commercial-lld-usage-metering-service.md) (rev 0.5, approved), on Commercial HLD v0.73.
+- **Build plan:** [`docs/usage-metering-implementation-prompt.md`](docs/usage-metering-implementation-prompt.md), phases P0 to P8.
+- **Status:** P0 (scaffold). See [CHANGELOG.md](CHANGELOG.md).
+
+## Quick start
+
+```bash
+make setup       # .env from .env-example; git hooks
+make docker-up   # Postgres + PgBouncer + Valkey + floci
+make run         # api on :8080, metrics on :9090
+make ci          # what CI runs
+```
+
+Private modules (`platform-*`) need `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC/*` and an SSH key registered with the org. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Endpoints (P0)
+
+| Path | Purpose |
+|---|---|
+| `GET /livez` | Process liveness |
+| `GET /readyz` | Readiness (DB pool from P1) |
+| `GET /metrics` (port 9090) | Prometheus |
+| `GET /swagger/index.html` | API docs (dev; token-guarded elsewhere) |
+
+The usage API (UM-T1, UM-I1, UM-I2, UM-O1 to UM-O7, LLD §5) arrives in later phases.

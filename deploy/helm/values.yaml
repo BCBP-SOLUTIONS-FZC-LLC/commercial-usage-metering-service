@@ -1,0 +1,33 @@
+# Base values. Environment files override (values-dev/-staging/-prod.yaml).
+# Resources and replicas: LLD §13.1, §13.2. Workloads are added phase by
+# phase: api now; ingest, worker, CronJobs, the migrate hook, PDB, HPA,
+# NetworkPolicy, AuthorizationPolicy, ServiceMonitor and PrometheusRule later (P8).
+
+image:
+  repository: ghcr.io/bcbp-solutions-fzc-llc/commercial-usage-metering
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Secret holding DATABASE_URL, DATABASE_SYSTEM_URL, … (ExternalSecret from OpenBao, LLD §10.5).
+existingSecret: ""
+
+serviceAccount:
+  annotations: {}
+
+mesh:
+  # Every pod runs with an Istio sidecar outside dev (UM-OQ-3, LLD §10.1).
+  inject: true
+
+api:
+  replicas: 2
+  terminationGracePeriodSeconds: 45
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+env:
+  APP_ENV: prod

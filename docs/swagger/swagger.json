@@ -1,0 +1,51 @@
+{
+    "swagger": "2.0",
+    "info": {
+        "description": "Counts each tenant's metered consumption, raises quota events, propagates Entitlements' limits to the enforcement points, closes monthly periods and reports add-on consumption (LLD §2).\n\n**Route prefixes.** `/api/v1/tenants/*` through the ingress (tenant admin UI). `/api/v1/internal/*` mesh-only, admitted by mTLS principal. `/api/v1/operator/*` `platform_operator` only.\n\n**Never enforces.** No route refuses a tenant's call; enforcement is the Gateway's and the ingress's (USG-INV-1).",
+        "title": "Commercial Usage & Metering Service",
+        "contact": {
+            "name": "BCBP Solutions Commercial Team"
+        },
+        "license": {
+            "name": "Proprietary"
+        },
+        "version": "1.0"
+    },
+    "host": "localhost:8080",
+    "basePath": "/",
+    "paths": {},
+    "tags": [
+        {
+            "name": "tenant",
+            "description": "Tenant admin usage view (UM-T1), through the ingress."
+        },
+        {
+            "name": "internal",
+            "description": "In-mesh routes admitted by mTLS principal. UM-I1: GET /api/v1/internal/tenants/:id/usage; UM-I2: POST .../usage/addon-settlements (Entitlements only)."
+        },
+        {
+            "name": "operator",
+            "description": "platform_operator routes UM-O1..UM-O7: usage, reconciliation, corrections, limit sync, trial-usage report, sync drift. Mutations require a reason."
+        }
+    ],
+    "securityDefinitions": {
+        "TenantID": {
+            "description": "Tenant UUID injected by the gateway. Sets the RLS scope.",
+            "type": "apiKey",
+            "name": "x-tenant-id",
+            "in": "header"
+        },
+        "TenantRoles": {
+            "description": "Comma-separated roles. Operator routes require `platform_operator`.",
+            "type": "apiKey",
+            "name": "x-tenant-roles",
+            "in": "header"
+        },
+        "UserID": {
+            "description": "Authenticated user (or operator) UUID injected by the gateway.",
+            "type": "apiKey",
+            "name": "x-user-id",
+            "in": "header"
+        }
+    }
+}

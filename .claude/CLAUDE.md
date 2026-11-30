@@ -1,0 +1,77 @@
+# CLAUDE.md
+
+Guidance for Claude Code in the **Usage & Metering service** (`commercial-usage-metering`), a Go microservice in the Commercial domain of the Tender Management SaaS platform.
+
+- **Design:** `docs/lld/commercial-lld-usage-metering-service.md`, rev 0.5, **approved** 30 Nov 2026. Read the sections that apply before changing code. Where the LLD and the Commercial HLD (v0.73, `~/XPertPMS/Commercial/commercial-hld-docs/`) disagree, the HLD wins. If you find a gap or contradiction, stop and ask; do not invent the missing piece.
+- **Build plan:** `docs/usage-metering-implementation-prompt.md`. Phases P0 to P8, one branch and one PR each.
+- **Templates:** `~/XPertPMS/IAM/iam-org-membership` (structure, tooling) and `~/XPertPMS/Commercial/commercial-entitlements-service` (nearest sibling, and the other side of ENT-I1, ENT-I3, UM-I2 and the ENT-D13 keys).
+
+## Build status
+
+| Phase | Scope | Status |
+|---|---|---|
+| P0 | Scaffold: module, `cmd/server` (health, metrics, shutdown), tooling, CI, Helm `api`, `.claude/` | **Built** |
+| P1 | Schema, RLS, migrations, `cmd/migrate` | — |
+| P2 | Domain; Entitlements client (ENT-I1, ENT-I3) | — |
+| P3 | Usage-feed ingest (`cmd/ingest`); quota events; outbox and inbox | — |
+| P4 | Entitlements events; limit path; token-ceiling read-back; API sampling; lifecycle (`cmd/worker`) | — |
+| P5 | Period close, settlements, UM-I2, `UsagePeriodClosed` (`cmd/jobs`) | — |
+| P6 | Tenant, internal and operator APIs; AL-5 | — |
+| P7 | Reconciliation, trial-usage report, partitions, pruning | — |
+| P8 | Full Helm chart, policies, alerts, runbooks | — |
+
+Update this table and the CHANGELOG in each phase's PR.
+
+## What the service is (LLD §2)
+
+It **counts** usage (LLM tokens from the AI team's feed, API requests sampled from the ingress counters), **raises** quota events (`TenantQuotaWarning`, `TenantQuotaExceeded`, `TenantQuotaRestored`), **propagates** Entitlements' limits to the ingress and the Gateway allow-list, **reads back** the token ceiling Entitlements publishes in Valkey (ENT-D13), **closes** monthly periods and reports add-on consumption to Entitlements (ENT-I3), and settles before a pack expires (UM-I2).
+
+It **never enforces** (USG-INV-1), **never computes a limit** (USG-INV-2), **never writes the token ceiling or the counters** (USG-INV-12), **never calls IAM** (USG-INV-11), and **never stores content or user identity** (USG-INV-10). The full invariant list is LLD §3.4.
+
+## Commands
+
+```bash
+make setup          # .env from .env-example; install git hooks
+make docker-up      # Postgres (5437) + PgBouncer (5436) + Valkey (6385) + floci (4571)
+make run            # api on :8080 (HTTP_PORT), metrics on :9090
+make ci             # tidy, fmt-check, vet, lint, arch-lint, check-metrics, test-ci, build
+make test-unit      # no Docker
+make test-helm      # chart rules (pod identity; later the access matrix)
+make helm-check     # helm lint + template + kubeconform, three overlays
+make arch-lint      # go-arch-lint (.go-arch-lint.yml)
+make swag           # regenerate docs/swagger/ (commit it)
+```
+
+## Architecture (LLD §3)
+
+Clean Architecture: `internal/core/domain` (standard library only) → `core/port` (domain only) → `core/service` (domain and port only). Adapters implement ports; `cmd/*/main.go` are composition roots. `.go-arch-lint.yml` allow-lists vendors per component, so `net/http`, pgx and go-redis stay in adapters and `cmd` (LLD §3.2). Add a component and its `canUse` when a phase adds a package.
+
+Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`, one active by advisory lock), `cmd/jobs --job=<name>` CronJobs, `cmd/migrate` Helm hook. One image.
+
+## Rules that matter most
+
+- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound with SET LOCAL inside `RunInTx`). Ingest, the worker, the jobs and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
+- **ENT-I3:** deterministic `request_id` (UUID v5 over tenant, period, kind, seq). A `pending` row is written before the call. Retry `409`, `5xx` and timeouts with the **same** id. `400`, `401`, `403`, `404`, `405` set `failed` (LLD §18.1.2).
+- **ENT-I1:** only `404` with `errorCode: "NOT_FOUND"` is an unknown tenant. `ROUTE_NOT_FOUND`, `405` and other `4xx` are client defects (LLD §8.4 step 2).
+- **Conversion:** `converted_at` is the `TenantConverted` envelope `time`, the moment Entitlements resets at (LLD §8.8). `FEATURE_CONVERSION_RESET=true`.
+- **Operator routes:** re-check `platform_operator` (membership in comma-joined `x-tenant-roles`); `reason` required on UM-O2, UM-O4, UM-O5 (LLD §10.4).
+- **Pod identity:** every pod runs as ServiceAccount `commercial-usage-metering` with `app.kubernetes.io/name: commercial-usage-metering`; workloads differ by `app.kubernetes.io/component` (LLD §13.1). `test/helm` enforces it.
+- **Contracts owned elsewhere are not changed here.** If Entitlements, the AI team or Platform edge code disagrees with the LLD, report it (contract-checker agent).
+- **Open with the AI team:** usage feed (UM-OQ-12) is built against the LLD schema behind a pinned copy and a contract test; the Gateway allow-list renderer (UM-OQ-11) is an interface plus a stub.
+
+## Git
+
+Check the branch and that its PR is still open (`gh pr view`) before every commit and push. Never commit on `main`; if a phase's PR has merged, branch from `origin/main`.
+
+## Hooks and agents
+
+`.claude/settings.json` wires:
+- **PreToolUse `.claude/hooks/guard-invariants.sh`** (needs `jq`). It blocks edits to `.env`, edits to a migration already on `origin/main`, a non-LOCAL `SET app.tenant_id`, `database/sql` or raw pgx pools in production Go, the SNS/SQS SDK outside `cmd/{server,ingest,worker,jobs}/main.go`, `outbox.Enqueue*` outside `eventbus/publisher.go`, `internal/core` importing an adapter, and any write to `quota:tenant:*` / `quota:usage:*` (USG-INV-12). Bash edits are not seen; CI stays the gate.
+- **PostToolUse `.claude/hooks/gofmt.sh`**: `gofmt -w` on each edited Go file.
+
+Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <scratch>/review.diff; git diff HEAD >> <scratch>/review.diff`):
+- **`invariant-reviewer`**: USG-INV-*, RLS and pools, outbox and inbox, idempotency, authorization, conversion moment, layering, pod identity.
+- **`docs-consistency-reviewer`**: docs against code and each other.
+- **`contract-checker`**: this service's contracts against Entitlements, IAM, the AI team, Platform edge, Billing and Audit Log.
+
+More `.claude/*.md` reference files (architecture, key files, schema, API and events, flows, operations) are added as the phases that need them land.

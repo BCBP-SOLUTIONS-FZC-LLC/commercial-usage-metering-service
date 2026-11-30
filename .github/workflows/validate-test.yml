@@ -1,0 +1,180 @@
+# Reusable workflow — test gate.
+# Race detector (unit · postgres · integration) + coverage + arch lint + Swagger staleness
+# + event schema sync; the e2e HTTP suite runs as a parallel job.
+# Called by ci.yml and release.yml. Gates trivy and smoke.
+name: Validate / Test
+
+"on":
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref to check out (leave empty to use the caller ref)'
+        type: string
+        required: false
+        default: ''
+    outputs:
+      pct:
+        description: 'Total statement coverage percentage'
+        value: ${{ jobs.test.outputs.pct }}
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    # test-ci runs unit + postgres + integration suites in parallel with
+    # -race and -coverprofile, then merges coverage profiles. 40 min gives
+    # headroom over the internal `go test -timeout 1500s` (25 min) for
+    # checkout/setup/lint/build.
+    timeout-minutes: 40
+    outputs:
+      pct: ${{ steps.gate.outputs.pct }}
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: usage
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app -d usage"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      valkey:
+        image: valkey/valkey:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://app:app@localhost:5432/usage?sslmode=disable
+      DATABASE_SYSTEM_URL: postgres://app:app@localhost:5432/usage?sslmode=disable
+      VALKEY_URL: localhost:6379
+      GOPRIVATE: github.com/BCBP-SOLUTIONS-FZC-LLC/*
+      GONOSUMDB: github.com/BCBP-SOLUTIONS-FZC-LLC/*
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+          token: ${{ secrets.CI_REPO_READ_TOKEN || github.token }}
+
+      # Store credentials so go mod download can fetch private BCBP modules.
+      - name: Configure private module access
+        run: |
+          git config --global credential.helper store
+          echo "https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com" > ~/.git-credentials
+          chmod 600 ~/.git-credentials
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.mod
+
+      # Mandatory blocking gate: runs the full test suite with -race and coverage.
+      # Any data race detected here blocks all downstream jobs (trivy, smoke,
+      # push, release). Do NOT remove or skip.
+      - name: Tests — unit · postgres · integration (race + coverage)
+        run: make test-ci TEST_POSTGRES_PARALLEL=1
+
+      # make test-ci already merges all three coverage profiles into coverage.out
+      # via _merge-coverage. Assert the combined statement coverage meets 95%.
+      # Do not lower this threshold.
+      - name: Coverage threshold gate (≥ 95%)
+        id: gate
+        run: bash .github/scripts/coverage-gate.sh
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: coverage-report-${{ github.sha }}
+          path: coverage.out
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # Enforces Clean Architecture dependency rules defined in .go-arch-lint.yml.
+      # Prevents adapter code from being imported by core/domain or core/service.
+      - name: Cache go-arch-lint binary
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/go/bin
+          key: go-arch-lint-${{ runner.os }}-v1.15.0
+
+      - name: Architecture lint
+        run: bash .github/scripts/arch-lint.sh
+
+      # Regenerates Swagger docs from handler annotations and fails if the
+      # committed artefacts (docs/swagger/) are stale.
+      - name: Swagger staleness check
+        run: bash .github/scripts/check-swagger-stale.sh
+
+      # api/asyncapi.yaml is the single source of truth for event payload schemas.
+      # internal/adapter/outbound/eventbus/schemas/*.json are derived from it and read
+      # by the schema-gov governance tool.
+      # --check mode exits 1 if any file would change without writing.
+      - name: Set up Python (schema-gov)
+        if: hashFiles('api/asyncapi.yaml') != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install schema-gov (platform-schemagov v0.4.0)
+        if: hashFiles('api/asyncapi.yaml') != ''
+        run: |
+          pip install --no-cache-dir "git+https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com/BCBP-SOLUTIONS-FZC-LLC/platform-schemagov.git@v0.4.0"
+
+      # No AsyncAPI document until the first produced event (phase P3).
+      - name: Event schema sync check (AsyncAPI → JSON)
+        if: hashFiles('api/asyncapi.yaml') != ''
+        run: |
+          schema-gov extract \
+            --asyncapi   api/asyncapi.yaml \
+            --schema-dir internal/adapter/outbound/eventbus/schemas \
+            --check
+
+  # End-to-end HTTP suite (test/e2e, from P6): the full router, services and
+  # Postgres repositories behind httptest, against a testcontainers Postgres (the
+  # runner's Docker; no service containers needed). Not part of test-ci or
+  # the coverage merge. Runs in parallel with `test`; callers that need this
+  # workflow (ci.yml, release.yml) wait for both.
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOPRIVATE: github.com/BCBP-SOLUTIONS-FZC-LLC/*
+      GONOSUMDB: github.com/BCBP-SOLUTIONS-FZC-LLC/*
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+          token: ${{ secrets.CI_REPO_READ_TOKEN || github.token }}
+
+      - name: Configure private module access
+        run: |
+          git config --global credential.helper store
+          echo "https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com" > ~/.git-credentials
+          chmod 600 ~/.git-credentials
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.mod
+
+      - name: Tests — e2e (HTTP stack against Postgres)
+        run: make test-e2e
