@@ -18,7 +18,7 @@ A migration on `origin/main` is never edited (the guard hook blocks it). Add `NN
 | Role | Created by | Use |
 |---|---|---|
 | `usage_app` | IaC (`scripts/init-db.sql` locally) | App pool, RLS enforced, tenant bound per transaction |
-| `usage_system` | IaC | sysPool (BYPASSRLS): ingest, worker, jobs, non-tenant operator routes. Only `internal/adapter/outbound/postgres/syspool` opens it; arch-lint keeps it out of `adapters_inbound` |
+| `usage_system` | IaC | sysPool (BYPASSRLS): ingest, worker, jobs, the api's outbox runner, non-tenant operator routes. Only `internal/adapter/outbound/postgres/syspool` opens it; arch-lint keeps it out of `adapters_inbound` |
 | `usage_migrate` | IaC | DDL. Owns the schema. Needs `CREATE` on schema `public` |
 
 `btree_gist` is created by IaC (`init-db.sql` locally); 000001 re-declares it `IF NOT EXISTS`.
@@ -76,6 +76,14 @@ Functions: `usage_current_tenant()` EXECUTE to both roles; `usage_ensure_event_p
 `usage_counters.evaluated` (P2) separates "never evaluated" from "evaluated as unlimited" (`evaluated_limit` NULL), which the §8.3 evaluation needs; LLD §4.2.4 lacks it (revision proposed).
 
 Not in the database (enforced by the code that writes, in later phases): TM-1 (`entitlement_version` only increases: a lower version is discarded, not an error), UP-2/UP-3 transitions.
+
+## Periods opened by ingest (P3)
+
+`PeriodFor` (sysPool) opens the tenant's calendar-month period on the first record, bounded by any adjacent period. When the month has already ended, the new period is created as `closing`. An ended `open` period is moved to `closing` before the next one is opened (UP-1). This departs from §8.6 step 1, where the close job does that move (LLD revision proposed).
+
+A `closing` period still counts: ingest marks a record late only when its period is `closed` (§8.1 step 3, §9.4), so records in flight during the close watermark reach `used_tenant`.
+
+**For P5:** the close job claims `closing` rows with `close_run_id IS NULL`, not only `open` rows past their end. Its per-tenant transaction must lock the counter row (`SELECT … FOR UPDATE`) and set `closed` in the same transaction, so no increment lands between reading the total and closing.
 
 ## Partitions
 

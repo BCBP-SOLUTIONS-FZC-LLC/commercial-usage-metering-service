@@ -8,7 +8,9 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
-# Secret holding DATABASE_URL, DATABASE_SYSTEM_URL, DATABASE_MIGRATE_URL, …
+# Secret holding DATABASE_URL, DATABASE_SYSTEM_URL, DATABASE_MIGRATE_URL and
+# SNS_TOPIC_USAGE_EVENTS_ARN (account-specific; the api refuses to start
+# outside dev without it, LLD §12), …
 # (ExternalSecret from OpenBao, LLD §10.5; it must exist before an upgrade's
 # pre-upgrade migrate hook runs).
 existingSecret: ""
@@ -46,3 +48,4 @@ migrate:
 
 env:
   APP_ENV: prod
+  GLUE_REGISTRY: usage-events

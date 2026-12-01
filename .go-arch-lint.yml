@@ -44,6 +44,12 @@ vendors:
     in: github.com/prometheus/client_golang/**
   uuid:
     in: github.com/google/uuid
+  aws:
+    in:
+      - github.com/aws/aws-sdk-go-v2
+      - github.com/aws/aws-sdk-go-v2/**
+  jsonschema:
+    in: github.com/santhosh-tekuri/jsonschema/v6
   swagger:
     in:
       - github.com/swaggo/files
@@ -63,10 +69,25 @@ components:
     in:
       - internal/adapter/inbound/http
 
+  # The usage-feed batch consumer (LLD §8.1): the one adapter that receives
+  # from SQS itself, because the feed is not a platform-events envelope stream
+  # and a batch is one transaction.
+  inbound_feed:
+    in: internal/adapter/inbound/feed
+
+  # Environment readers for the composition roots; standard library only.
+  envx:
+    in: internal/envx
+
   adapters_outbound:
     in:
       - internal/adapter/outbound/postgres
       - internal/adapter/outbound/entitlementsclient
+
+  # The transactional event publisher and the Glue codec (LLD §7.2, §7.4).
+  # It joins the postgres adapter's transaction, so it may import it.
+  eventbus:
+    in: internal/adapter/outbound/eventbus
 
   # Tier 3 metrics (commercial_usage_metering_*, LLD §11.2). Recorders are
   # injected into adapters by cmd/*, so no adapter imports this package.
@@ -85,10 +106,15 @@ components:
   docs_swagger:
     in: docs/swagger
 
+  # The embedded event contract (api/asyncapi.yaml).
+  apispec:
+    in: api
+
   cmd:
     in:
       - cmd/server
       - cmd/migrate
+      - cmd/ingest
 
 deps:
   # domain has no entry: it may import no component and no vendor, only the
@@ -108,6 +134,7 @@ deps:
       - service
       - port
       - domain
+      - apispec
     canUse:
       - gin
       - gincommon
@@ -124,8 +151,12 @@ deps:
       - platformaudit
       - gincommon
       - uuid
+      - aws
+      - jsonschema
 
   observability:
+    mayDependOn:
+      - domain
     canUse:
       - gincommon
       - prometheus
@@ -135,6 +166,24 @@ deps:
       - adapters_outbound
     canUse:
       - pgcommon
+
+  eventbus:
+    mayDependOn:
+      - adapters_outbound
+      - port
+      - domain
+    canUse:
+      - platformevents
+      - aws
+      - jsonschema
+      - uuid
+
+  inbound_feed:
+    mayDependOn:
+      - service
+      - domain
+    canUse:
+      - aws
 
   docs_swagger:
     canUse:
@@ -147,10 +196,15 @@ deps:
       - service
       - adapters_inbound
       - adapters_outbound
+      - eventbus
       - pg_system
       - observability
+      - inbound_feed
+      - envx
       - docs_swagger
     canUse:
       - gin
       - gincommon
       - pgcommon
+      - platformevents
+      - aws

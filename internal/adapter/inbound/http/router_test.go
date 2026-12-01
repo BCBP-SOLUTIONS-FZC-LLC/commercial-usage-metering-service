@@ -90,3 +90,10 @@ func TestDocs_OpenWithoutToken(t *testing.T) {
 	h := newTestRouter(t, RouterConfig{Docs: DocsConfig{Enabled: true}})
 	assert.Equal(t, http.StatusOK, get(t, h, http.MethodGet, "/swagger/index.html", nil).Code)
 }
+
+func TestAsyncAPISpecIsServed(t *testing.T) {
+	h := newTestRouter(t, RouterConfig{})
+	w := get(t, h, http.MethodGet, "/asyncapi", nil)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "TenantQuotaWarning")
+}

@@ -30,6 +30,10 @@ TEST_HELM_PKGS     := ./test/helm/...
 # White-box (package-internal) tests included in unit runs.
 TEST_INTERNAL_PKGS := ./cmd/server/... \
                       ./cmd/migrate/... \
+                      ./cmd/ingest/... \
+                      ./internal/envx/... \
+                      ./internal/adapter/inbound/feed/... \
+                      ./internal/adapter/outbound/eventbus/... \
                       ./internal/adapter/outbound/postgres/... \
                       ./internal/adapter/outbound/entitlementsclient/... \
                       ./internal/adapter/outbound/metrics/... \
@@ -116,6 +120,7 @@ help:
 	@echo "  make test-smoke          - CI-only image gate: startup-check"
 	@echo "  make race                - all tests with -race flag"
 	@echo "  make run                 - run the server locally (go run)"
+	@echo "  make run-ingest          - run the ingest process locally (ports 8081/9091)"
 	@echo "  make migrate             - apply migrations to DATABASE_MIGRATE_URL"
 	@echo "  make build               - compile server and migrate to bin/"
 	@echo "  make cover               - coverage HTML report"
@@ -332,6 +337,11 @@ run:
 	@-lsof -ti :$${HTTP_PORT:-8080} | xargs kill -9 2>/dev/null; true
 	bash -c 'set -a && source .env && set +a && BUILD_VERSION=$(BUILD_VERSION) $(GO) run ./cmd/server'
 
+# run-ingest: the ingest process beside `make run` (its own health and metrics ports).
+.PHONY: run-ingest
+run-ingest:
+	bash -c 'set -a && source .env && set +a && HTTP_PORT=8081 METRICS_PORT=9091 BUILD_VERSION=$(BUILD_VERSION) $(GO) run ./cmd/ingest'
+
 # migrate: apply the library schemas and domain migrations to the database in
 # DATABASE_MIGRATE_URL (usage_migrate, direct Postgres; see .env-example).
 .PHONY: migrate
@@ -348,6 +358,7 @@ build:
 	@mkdir -p bin
 	$(GO) build -ldflags "-X main.buildVersion=$(BUILD_VERSION)" -o bin/server ./cmd/server
 	$(GO) build -ldflags "-s -w" -o bin/migrate ./cmd/migrate
+	$(GO) build -ldflags "-X main.buildVersion=$(BUILD_VERSION)" -o bin/ingest ./cmd/ingest
 	@echo "Verifying library packages compile..."
 	$(GO) build ./internal/...
 

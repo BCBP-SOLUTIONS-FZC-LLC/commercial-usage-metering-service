@@ -76,3 +76,13 @@ func NextStatus(from, to PeriodStatus) error {
 	}
 	return fmt.Errorf("%w: %s → %s", ErrInvalidTransition, from, to)
 }
+
+// MeteringState is a tenant's state here (LLD §4.1, §8.9).
+type MeteringState string
+
+// Metering states. offboarded is terminal (TM-2).
+const (
+	MeteringActive     MeteringState = "active"
+	MeteringSuspended  MeteringState = "suspended"
+	MeteringOffboarded MeteringState = "offboarded"
+)

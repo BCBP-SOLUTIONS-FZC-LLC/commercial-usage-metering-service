@@ -13,7 +13,7 @@ Guidance for Claude Code in the **Usage & Metering service** (`commercial-usage-
 | P0 | Scaffold: module, `cmd/server` (health, metrics, shutdown), tooling, CI, Helm `api`, `.claude/` | **Built** |
 | P1 | Schema, RLS, grants, partitions, migrations, `cmd/migrate`, app pool and `syspool`, `/readyz` on the pool, migrate hook | **Built** |
 | P2 | Domain (periods, quota evaluation §8.3, add-on accounting §8.5, settlement request ids, effective limits); Entitlements client (ENT-I1, ENT-I3); first metric | **Built** |
-| P3 | Usage-feed ingest (`cmd/ingest`); quota events; outbox and inbox | — |
+| P3 | Usage-feed ingest (`cmd/ingest`); quota events; outbox (the inbox comes with the envelope consumers, P4) | **Built** |
 | P4 | Entitlements events; limit path; token-ceiling read-back; API sampling; lifecycle (`cmd/worker`) | — |
 | P5 | Period close, settlements, UM-I2, `UsagePeriodClosed` (`cmd/jobs`) | — |
 | P6 | Tenant, internal and operator APIs; AL-5 | — |
@@ -35,6 +35,7 @@ make setup          # .env from .env-example; install git hooks
 make docker-up      # Postgres (5437) + PgBouncer (5436) + Valkey (6385) + floci (4571)
 make migrate        # apply migrations (DATABASE_MIGRATE_URL, usage_migrate)
 make run            # api on :8080 (HTTP_PORT), metrics on :9090
+make run-ingest     # ingest (needs docker-up: floci gateway-usage-q)
 make ci             # tidy, fmt-check, vet, lint, arch-lint, check-metrics, test-ci, build
 make test-unit      # no Docker
 make test-postgres  # schema, RLS, grants, invariants (testcontainers)
@@ -53,7 +54,7 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 
 ## Rules that matter most
 
-- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
+- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs, the api's outbox runner and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
 - **ENT-I3:** deterministic `request_id` (UUID v5 over tenant, period, kind, seq). A `pending` row is written before the call, and the call always sends the id stored on that row. Retry `409`, `5xx` and timeouts with the **same** id. `400`, `401`, `403`, `404`, `405` set `failed`. Any other 4xx is alerted (`client_error`) but retried (LLD §18.1.2).
 - **ENT-I1:** only `404` with `errorCode: "NOT_FOUND"` is an unknown tenant. `ROUTE_NOT_FOUND`, `405` and other `4xx` are client defects (LLD §8.4 step 2).
 - **Conversion:** `converted_at` is the `TenantConverted` envelope `time`, the moment Entitlements resets at (LLD §8.8). `FEATURE_CONVERSION_RESET=true`.
@@ -75,7 +76,7 @@ Check the branch and that its PR is still open (`gh pr view`) before every commi
 ## Hooks and agents
 
 `.claude/settings.json` wires:
-- **PreToolUse `.claude/hooks/guard-invariants.sh`** (needs `jq`). It blocks edits to `.env`, edits to a migration already on `origin/main`, a non-LOCAL `SET app.tenant_id`, `database/sql` or raw pgx pools in production Go, the SNS/SQS SDK outside `cmd/{server,ingest,worker,jobs}/main.go`, `outbox.Enqueue*` outside `eventbus/publisher.go`, `internal/core` importing an adapter, and any write to `quota:tenant:*` / `quota:usage:*` (USG-INV-12). Bash edits are not seen; CI stays the gate.
+- **PreToolUse `.claude/hooks/guard-invariants.sh`** (needs `jq`). It blocks edits to `.env`, edits to a migration already on `origin/main`, a non-LOCAL `SET app.tenant_id`, `database/sql` or raw pgx pools in production Go, the SNS/SQS SDK outside `cmd/{server,ingest,worker,jobs}/main.go` (SQS only is also allowed in `internal/adapter/inbound/feed/consumer.go`, the feed batch consumer), `outbox.Enqueue*` outside `eventbus/publisher.go`, `internal/core` importing an adapter, and any write to `quota:tenant:*` / `quota:usage:*` (USG-INV-12). Bash edits are not seen; CI stays the gate.
 - **PostToolUse `.claude/hooks/gofmt.sh`**: `gofmt -w` on each edited Go file.
 
 Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <scratch>/review.diff; git diff HEAD >> <scratch>/review.diff`):

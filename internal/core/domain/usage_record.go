@@ -1,0 +1,224 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// RejectReason is why a usage record is not ingested (LLD §7.3.1); the
+// ingest_rejected_total{reason} label (§11.2).
+type RejectReason string
+
+// Reject reasons. Every rejected record goes to the DLQ at once (§7.4).
+const (
+	RejectDecode       RejectReason = "decode"            // not JSON, or no record in it
+	RejectContent      RejectReason = "content"           // a prompt/answer field (USG-INV-10)
+	RejectInvalid      RejectReason = "invalid"           // a required field missing or malformed
+	RejectFutureTime   RejectReason = "future_time_clamp" // timestamp too far ahead
+	RejectPayerMissing RejectReason = "payer_missing"     // INGEST_REQUIRE_PAYER and no payer
+)
+
+// ContentFields are field names that would carry prompt or answer text. A
+// record with any of them is rejected and alerts (UsageMeteringContentInFeed).
+var ContentFields = []string{"prompt", "completion", "messages", "content"}
+
+// CapabilityMaxLen bounds the free-text capability (USG-INV-10).
+const CapabilityMaxLen = 64
+
+// UnknownTaskClass is stored when no task class is sent or mapped.
+const UnknownTaskClass = "unknown"
+
+// RejectError is a record rejection with its reason.
+type RejectError struct {
+	Reason RejectReason
+	Detail string
+}
+
+func (e *RejectError) Error() string {
+	return fmt.Sprintf("usage record rejected (%s): %s", e.Reason, e.Detail)
+}
+
+// RejectReasonOf returns the reason of a *RejectError, or "".
+func RejectReasonOf(err error) RejectReason {
+	var re *RejectError
+	if errors.As(err, &re) {
+		return re.Reason
+	}
+	return ""
+}
+
+func reject(reason RejectReason, format string, args ...any) error {
+	return &RejectError{Reason: reason, Detail: fmt.Sprintf(format, args...)}
+}
+
+// RawUsageRecord is a usage record as decoded from the feed, before
+// validation. Optional fields are nil when absent.
+type RawUsageRecord struct {
+	CallID        *string
+	TenantID      *string
+	TokensIn      *int64
+	TokensOut     *int64
+	Timestamp     *string
+	ModelProfile  *string
+	Backend       *string
+	TaskClass     *string
+	Payer         *string
+	Capability    *string
+	CorrelationID *string
+	Residency     *string
+}
+
+// UsageRecord is one validated Gateway call (LLD §4.2.3).
+type UsageRecord struct {
+	CallID        string
+	TenantID      string
+	TokensIn      int64
+	TokensOut     int64
+	OccurredAt    time.Time // DBTime precision
+	ModelProfile  string
+	Backend       string
+	TaskClass     string
+	Payer         Payer
+	PayerMissing  bool // payer not sent: counted as tenant (§7.3.1)
+	Capability    *string
+	CorrelationID *string
+	Residency     *string
+}
+
+// MaxTokensPerCall bounds tokens_in and tokens_out each, so a call's total
+// and a batch's sums never overflow int64 or the bigint counters.
+const MaxTokensPerCall int64 = 1_000_000_000_000
+
+// Tokens is the call's total.
+func (r UsageRecord) Tokens() int64 { return r.TokensIn + r.TokensOut }
+
+// IngestPolicy is the configuration validation depends on (LLD §12).
+type IngestPolicy struct {
+	MaxFutureSkew time.Duration     // MAX_FUTURE_SKEW
+	RequirePayer  bool              // INGEST_REQUIRE_PAYER
+	TaskClassMap  map[string]string // TASK_CLASS_MAP: model_profile → task_class
+}
+
+// Validate turns a raw record into a UsageRecord or a *RejectError
+// (LLD §7.3.1). now is the receive time.
+func (p IngestPolicy) Validate(raw RawUsageRecord, now time.Time) (UsageRecord, error) {
+	callID, ok := uuidField(raw.CallID)
+	if !ok {
+		return UsageRecord{}, reject(RejectInvalid, "call_id must be a UUID")
+	}
+	if callID[14] != '4' {
+		return UsageRecord{}, reject(RejectInvalid, "call_id must be a UUID v4")
+	}
+	tenantID, ok := uuidField(raw.TenantID)
+	if !ok || tenantID == "00000000-0000-0000-0000-000000000000" {
+		return UsageRecord{}, reject(RejectInvalid, "tenant_id must be a UUID")
+	}
+	if raw.TokensIn == nil || raw.TokensOut == nil || *raw.TokensIn < 0 || *raw.TokensOut < 0 {
+		return UsageRecord{}, reject(RejectInvalid, "tokens_in and tokens_out must be integers ≥ 0")
+	}
+	if *raw.TokensIn > MaxTokensPerCall || *raw.TokensOut > MaxTokensPerCall {
+		return UsageRecord{}, reject(RejectInvalid, "tokens_in and tokens_out must be ≤ %d", MaxTokensPerCall)
+	}
+	if raw.Timestamp == nil {
+		return UsageRecord{}, reject(RejectInvalid, "timestamp required")
+	}
+	at, err := time.Parse(time.RFC3339Nano, *raw.Timestamp)
+	if err != nil {
+		return UsageRecord{}, reject(RejectInvalid, "timestamp must be RFC 3339")
+	}
+	if skew := p.MaxFutureSkew; skew > 0 && at.After(now.Add(skew)) {
+		return UsageRecord{}, reject(RejectFutureTime, "timestamp %s is more than %s ahead", at.UTC().Format(time.RFC3339), skew)
+	}
+	profile, ok := nonEmpty(raw.ModelProfile)
+	if !ok {
+		return UsageRecord{}, reject(RejectInvalid, "model_profile required")
+	}
+	backend, ok := nonEmpty(raw.Backend)
+	if !ok {
+		return UsageRecord{}, reject(RejectInvalid, "backend required")
+	}
+
+	rec := UsageRecord{
+		CallID: callID, TenantID: tenantID,
+		TokensIn: *raw.TokensIn, TokensOut: *raw.TokensOut,
+		OccurredAt:    DBTime(at),
+		ModelProfile:  profile,
+		Backend:       backend,
+		TaskClass:     UnknownTaskClass,
+		CorrelationID: optional(raw.CorrelationID),
+		Residency:     optional(raw.Residency),
+	}
+	if tc, ok := nonEmpty(raw.TaskClass); ok {
+		rec.TaskClass = tc
+	} else if tc, ok := p.TaskClassMap[profile]; ok && tc != "" {
+		rec.TaskClass = tc
+	}
+
+	switch payer, _ := nonEmpty(raw.Payer); payer {
+	case string(PayerTenant):
+		rec.Payer = PayerTenant
+	case string(PayerPlatform):
+		rec.Payer = PayerPlatform
+	case "":
+		if p.RequirePayer {
+			return UsageRecord{}, reject(RejectPayerMissing, "payer required (INGEST_REQUIRE_PAYER)")
+		}
+		rec.Payer, rec.PayerMissing = PayerTenant, true
+	default:
+		return UsageRecord{}, reject(RejectInvalid, "payer must be tenant or platform")
+	}
+
+	if c, ok := nonEmpty(raw.Capability); ok {
+		c = truncateRunes(c, CapabilityMaxLen)
+		rec.Capability = &c
+	}
+	return rec, nil
+}
+
+func nonEmpty(s *string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	v := strings.TrimSpace(*s)
+	return v, v != ""
+}
+
+func optional(s *string) *string {
+	if v, ok := nonEmpty(s); ok {
+		return &v
+	}
+	return nil
+}
+
+// truncateRunes cuts s to at most n characters, never mid-rune.
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n])
+}
+
+// uuidField returns the field lower-cased if it is a canonical UUID.
+func uuidField(s *string) (string, bool) {
+	v, ok := nonEmpty(s)
+	if !ok || len(v) != 36 {
+		return "", false
+	}
+	for i, c := range v {
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return "", false
+			}
+		default:
+			if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+				return "", false
+			}
+		}
+	}
+	return strings.ToLower(v), true
+}

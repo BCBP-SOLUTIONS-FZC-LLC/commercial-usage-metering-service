@@ -40,11 +40,11 @@ func loggerEnv(appEnv string) string {
 // exits before any network call when one is missing, which keeps the image
 // smoke test dependency-free (run with no env, expect a non-zero exit).
 //
-// DATABASE_URL is required from the start: every process uses the usage
-// database (LLD §12), and P1 wires the pool.
+// The api process needs the app pool (DATABASE_URL) and the system pool
+// for the outbox runner (DATABASE_SYSTEM_URL) (LLD §12).
 func requiredEnvMissing(getenv func(string) string) []string {
 	var missing []string
-	for _, key := range []string{"DATABASE_URL"} {
+	for _, key := range []string{"DATABASE_URL", "DATABASE_SYSTEM_URL"} {
 		if strings.TrimSpace(getenv(key)) == "" {
 			missing = append(missing, key)
 		}

@@ -28,8 +28,9 @@ func TestDevLikeAndLoggerEnv(t *testing.T) {
 func TestRequiredEnvMissing(t *testing.T) {
 	env := map[string]string{}
 	get := func(k string) string { return env[k] }
-	assert.Equal(t, []string{"DATABASE_URL"}, requiredEnvMissing(get))
+	assert.Equal(t, []string{"DATABASE_URL", "DATABASE_SYSTEM_URL"}, requiredEnvMissing(get))
 	env["DATABASE_URL"] = "  "
+	env["DATABASE_SYSTEM_URL"] = "postgres://s"
 	assert.Equal(t, []string{"DATABASE_URL"}, requiredEnvMissing(get))
 	env["DATABASE_URL"] = "postgres://x"
 	assert.Empty(t, requiredEnvMissing(get))

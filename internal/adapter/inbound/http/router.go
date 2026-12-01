@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 
+	apispec "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/api"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
@@ -63,6 +64,10 @@ func NewRouter(cfg RouterConfig) *Router {
 
 	engine.GET("/livez", healthHandler(cfg.Liveness))
 	engine.GET("/readyz", healthHandler(cfg.Readiness))
+	// The event contract (LLD §7.5); public metadata, served in every environment.
+	engine.GET("/asyncapi", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/yaml; charset=utf-8", apispec.AsyncAPISpec)
+	})
 
 	if cfg.Docs.Enabled {
 		registerDocsRoutes(engine, cfg.Docs)

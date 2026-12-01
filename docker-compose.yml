@@ -28,6 +28,9 @@ services:
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
       AWS_ENDPOINT_URL: http://floci:4566
+      SNS_TOPIC_USAGE_EVENTS_ARN: arn:aws:sns:ap-south-1:000000000000:usage-events
+      GLUE_REGISTRY: usage-events
+      GATEWAY_USAGE_QUEUE_URL: http://floci:4566/000000000000/gateway-usage-q
     depends_on:
       pgbouncer:
         condition: service_healthy
@@ -104,8 +107,9 @@ services:
     volumes:
       - floci_data:/app/data
       - ./scripts/init-floci.sh:/etc/floci/init/ready.d/init-floci.sh
+      - ./internal/adapter/outbound/eventbus/schemas:/etc/floci/init/schemas:ro
     healthcheck:
-      test: ["CMD", "aws", "--region", "ap-south-1", "sqs", "get-queue-url", "--queue-name", "membership-usage-q"]
+      test: ["CMD", "aws", "--region", "ap-south-1", "glue", "get-schema", "--schema-id", "RegistryName=usage-events,SchemaName=UsagePeriodClosed"]
       interval: 5s
       timeout: 5s
       retries: 24

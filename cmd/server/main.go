@@ -1,16 +1,19 @@
 // Package main is the composition root of the api process (LLD §3): HTTP
 // routes, the low-volume consumers, the outbox runner and the audit drainer.
 // Built so far: the HTTP surface, health endpoints, metrics, graceful
-// shutdown (P0) and the usage_app pool behind /readyz (P1). Each later phase
-// adds its dependencies here.
+// shutdown (P0), the usage_app pool behind /readyz (P1), and the outbox runner
+// on the usage_system pool publishing usage-events (P3). Each later phase adds
+// its dependencies here.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,12 +22,14 @@ import (
 	httpadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/inbound/http"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres/syspool"
 
 	// Registers the Swagger spec with the swag runtime for the UI handler.
 	_ "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/docs/swagger"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgmetrics"
 )
 
@@ -42,6 +47,10 @@ const (
 func main() {
 	appEnv := resolveAppEnv()
 	validateRequiredEnv()
+	if missing := producerMissing(appEnv); len(missing) > 0 {
+		fmt.Fprintf(os.Stderr, "startup aborted: producer env vars not set: %s\n", strings.Join(missing, ", "))
+		os.Exit(1)
+	}
 	if !isDevLikeAppEnv(appEnv) {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -94,9 +103,31 @@ func main() {
 		os.Exit(1)
 	}
 
+	// usage_system pool: the outbox runner reads every tenant's outbox rows.
+	openCtx, cancelOpen = context.WithTimeout(context.Background(), poolOpenTimeout)
+	sysPool, err := syspool.New(openCtx, postgres.StatementTimeout(postgres.EnvStatementTimeout, 5*time.Second), log)
+	cancelOpen()
+	if err != nil {
+		log.Error("open system pool", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+	runner, err := newOutboxRunner(context.Background(), sysPool, log)
+	if err != nil {
+		log.Error("outbox runner", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+	go func() {
+		if err := runner.Start(context.Background()); err != nil {
+			log.Error("outbox runner stopped", map[string]interface{}{"error": err.Error()})
+		}
+	}()
+
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig: cfg,
-		Readiness: map[string]httpadapter.Pinger{"postgres": postgres.Pinger{Pool: pool}},
+		Readiness: map[string]httpadapter.Pinger{
+			"postgres":        postgres.Pinger{Pool: pool},
+			"postgres_system": postgres.Pinger{Pool: sysPool},
+		},
 		Docs: httpadapter.DocsConfig{
 			Enabled:   envBool("DOCS_ENABLED", isDevLikeAppEnv(appEnv)),
 			AuthToken: os.Getenv("DOCS_AUTH_TOKEN"),
@@ -147,10 +178,15 @@ func main() {
 	if err := metricsServer.Shutdown(ctx); err != nil {
 		log.Error("metrics shutdown error", map[string]interface{}{"error": err.Error()})
 	}
+	if err := runner.Stop(); err != nil { // flushes what it claimed
+		log.Error("outbox runner stop error", map[string]interface{}{"error": err.Error()})
+	}
 	poolCtx, cancelPool := context.WithTimeout(context.Background(), poolDrainTimeout)
 	defer cancelPool()
-	if err := pool.DrainAndClose(poolCtx); err != nil {
-		log.Error("pool drain error", map[string]interface{}{"error": err.Error()})
+	for _, p := range []*pgcommon.Pool{pool, sysPool} {
+		if err := p.DrainAndClose(poolCtx); err != nil {
+			log.Error("pool drain error", map[string]interface{}{"error": err.Error()})
+		}
 	}
 	shutdownTracing()
 	if err := gincommon.Shutdown(log); err != nil {
