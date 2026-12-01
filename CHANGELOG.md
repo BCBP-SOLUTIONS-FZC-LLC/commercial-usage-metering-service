@@ -56,12 +56,12 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - **Client:** a missing `value` key is invalid, not unlimited. ENT-I1 follows §8.4 step 2 exactly: only 5xx and timeouts are retried, and every other 4xx, including 409 and 429, is a defect. ENT-I3 statuses outside 400/401/403/404/405 are alerted and retried rather than failed. Redirects are never followed. A `201` must carry `tokens_consumed` and the same `request_id`. Tenant ids must be UUIDs.
   - **Timestamps:** `DBTime` gives microsecond precision for stored moments and request ids, so a conversion-split id is the same before and after storage.
 - **The metric outcome `invalid`** (an ENT-I1 `200` breaking the contract, or an untrustworthy ENT-I3 `201`) is not in the LLD §11.2 outcome list; an LLD revision is proposed.
-- **LLD gap, decision needed:** Entitlements' as-built ENT-I1 `state` is `active, trial, grace_period, suspended, offboarded, provisioning`; both LLDs say `active | read_only | suspended`. The interim mapping:
+- **LLD gap, resolved 1 Dec 2026** (Entitlements reply, EC-4: their code set is the contract, `read_only` is never emitted, and `grace_period` and `provisioning` keep full access). The mapping below stands, and `read_only` is still accepted while HLD v0.73 names it. Entitlements' as-built ENT-I1 `state` is `active, trial, grace_period, suspended, offboarded, provisioning`; both LLDs say `active | read_only | suspended`. The interim mapping:
   - `trial` and `provisioning` are active;
   - `grace_period` renders normally (past-due tenants keep access, HLD CD-42, CD-53);
   - `suspended` is frozen;
   - `offboarded` is not rendered.
-- **Found by the contract test:** internal routes on Entitlements `main` never bind the tenant GUC, so ENT-I3 always fails and ENT-I1 reports every tenant unknown on a Valkey miss. Reported to Entitlements (`docs/contract-findings/2026-11-30-entitlements.md`); this service is not adapted to it.
+- **Found by the contract test:** internal routes on Entitlements `main` never bind the tenant GUC, so ENT-I3 always fails and ENT-I1 reports every tenant unknown on a Valkey miss. Reported to Entitlements (`docs/contract-findings/2026-11-30-entitlements.md`); this service is not adapted to it. **Fixed in Entitlements PR #28** (open on 1 Dec 2026). Entitlements reports our contract test passing 4 of 4 against it; we re-run it against their `main` once #28 merges.
 
 ### Added — P1 schema, RLS and migrations
 

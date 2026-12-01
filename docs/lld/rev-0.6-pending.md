@@ -10,6 +10,8 @@ Each row names its source: the CHANGELOG entry, or a reply in `docs/contract-fin
 |---|---|---|---|
 | R-1 | §18.6 | Replace "Audit Log on `usage-audit-q` (all four types already filtered, HLD §9.1.1)" with "Audit Log on `usage-audit-q`, filtered to the three quota types (`EventType IN [TenantQuotaWarning, TenantQuotaExceeded, TenantQuotaRestored]`, Audit Log D-33)" | Audit Log reply, 1 Dec 2026 (`2026-12-01-audit-log-reply.md`) |
 | R-2 | §13.4 | Add to the `UsagePeriodClosed` gate: "Audit Log has set the `usage-audit-q` filter (D-33) in that environment and confirmed it" | Same |
+| R-4 | §5.4, §8.4, §8.5, §18.1.1, §18.8 | ENT-I1 `state` is Entitlements' code set: `active, trial, grace_period, suspended, offboarded, provisioning`; `read_only` is never emitted; `state` changes no limit. Rendering: `active`, `trial`, `provisioning`, `grace_period` render; `suspended` is frozen; `offboarded` is not rendered. Replaces B-6 | Entitlements reply, 1 Dec 2026 (`2026-12-01-entitlements-reply.md`), Entitlements LLD 1.42 |
+| R-5 | — (HLD) | **HLD v0.73 §5 still says `active \| read_only \| suspended`** (lines ~164, ~450, enum ~755), and the HLD wins over both LLDs. Needs an HLD revision from the Commercial TL. Until then this service also accepts `read_only` | Same |
 | R-3 | §7.2.5 or §18.6 | A new `usage-events` type that should be audited is handed off to Audit Log before it is published; they map it and widen the filter in the same release. A type that should not be audited needs nothing | Same |
 
 ## Found while building
@@ -21,7 +23,7 @@ Each row names its source: the CHANGELOG entry, or a reply in `docs/contract-fin
 | B-3 | §10.1 | The migrate Job runs without an Istio sidecar | P1 |
 | B-4 | §4.2.4 | `usage_counters.evaluated` (boolean, default false) | P2 |
 | B-5 | §11.2 | Metric outcome `invalid` for `entitlements_requests_total` | P2 |
-| B-6 | §5.4, §8.4, §8.5 | ENT-I1 `state` set as Entitlements actually builds it, and how each value renders. **Waits on Entitlements' answer to EC-4** | P2 |
+| B-6 | §5.4, §8.4, §8.5 | Superseded by R-4 | P2 |
 | B-7 | §8.1, §7.4 | The feed has its own SQS batch consumer; a failed batch is left to the queue's own redrive (`maxReceiveCount`), not `SQS_MAX_RECEIVE_COUNT` | P3 |
 | B-8 | §7.3.1 | Envelope forms accepted (plain or Glue-framed `data`; the envelope `tenant_id` must match every record); one invalid record sends its whole message to the DLQ | P3 |
 | B-9 | §3.1 | The api's outbox runner uses the sysPool | P3 |

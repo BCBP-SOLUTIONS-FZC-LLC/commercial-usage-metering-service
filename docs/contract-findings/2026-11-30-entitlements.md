@@ -8,6 +8,7 @@
 | Tested | `commercial-entitlements-service` `origin/main` @ `75e8bbf`, its own `docker compose` stack. Re-checked on 1 December: `main` is still at `75e8bbf`, and every finding still reproduces at the cited lines |
 | Our side | Usage & Metering LLD rev 0.5 (approved). The contract test is `test/integration/entitlements_contract_test.go` (LLD §18.7). The client is `internal/adapter/outbound/entitlementsclient` |
 | Reply to | Commercial Team (Usage & Metering), as a reply note in `~/XPertPMS/Commercial/` like the earlier ones |
+| Status | **Answered, 1 Dec 2026:** all four fixed in Entitlements PR #28 (LLD 1.42), open. EC-4: the code set is the contract. We re-run the contract test against `main` after the merge. Reply: `2026-12-01-entitlements-reply.md` |
 
 ## What we need from you
 
