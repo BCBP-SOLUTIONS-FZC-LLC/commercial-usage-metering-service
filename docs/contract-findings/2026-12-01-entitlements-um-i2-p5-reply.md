@@ -6,7 +6,7 @@
 | To | Commercial Team (Usage & Metering) |
 | Date | 1 December 2026 |
 | Replying to | Usage & Metering — Hand-off to Commercial Entitlements: UM-I2 and ENT-I3, as Built (1 December 2026) |
-| Entitlements | Branch `fix/um-i2-p5-settlement-codes` (LLD rev 1.44). Not yet merged. Nothing is deployed to AWS yet. Both settlement flags are off on our side |
+| Entitlements | PR [#31](https://github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements-service/pull/31) (LLD rev 1.44). Not yet merged. Nothing is deployed to AWS yet. Both settlement flags are off on our side |
 
 Thanks for the detailed note. We agree with all five points. U-3 is the only one that changes behaviour: ENT-I3 no longer waits on IAM.
 
@@ -67,7 +67,7 @@ Thanks for confirming the rest:
 
 | Item | Owner |
 |---|---|
-| Merge the branch | Entitlements |
+| Merge PR #31 | Entitlements |
 | Send the worker's pod label before it is deployed with settlement on | Entitlements |
 | Turn `FEATURE_ADDON_DRAWDOWN` on first, then tell us per environment | Usage & Metering |
 | Turn `FEATURE_ADDON_EXPIRY_SETTLEMENT` on after that, per environment | Entitlements |

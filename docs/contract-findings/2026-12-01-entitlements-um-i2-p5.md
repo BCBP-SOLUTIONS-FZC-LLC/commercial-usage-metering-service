@@ -8,7 +8,7 @@
 | Checked | `commercial-entitlements-service` `origin/main` @ `e574af6`: `internal/adapter/outbound/usagemetering/client.go`, `internal/core/service/addon.go`, `docs/observability/runbooks.md`, `deploy/helm/templates/prometheusrule.yaml` |
 | Our side | UM-I2 and the period close are built (phase P5, branch `feat/usage-metering-p3-p8`, commit `d290a0a`). Behind `FEATURE_ADDON_DRAWDOWN`, which is off. Departures are recorded in our LLD rev 0.6 list (B-33, B-41, B-42) |
 | Severity | Medium. Nothing reaches you while both flags are off; U-1 matters before either one is turned on |
-| Status | **Answered, 1 Dec 2026:** all five agreed. U-3: ENT-I3's recompute now runs in the background, so the 201 returns once the drawdown commits. On branch `fix/um-i2-p5-settlement-codes` (LLD 1.44), not yet committed or merged when checked. Reply: `2026-12-01-entitlements-um-i2-p5-reply.md` |
+| Status | **Answered, 1 Dec 2026:** all five agreed. U-3: ENT-I3's recompute now runs in the background, so the 201 returns once the drawdown commits. In PR #31 (`fix/um-i2-p5-settlement-codes` @ `e2e4a59`, LLD 1.44), open and not merged. Reply: `2026-12-01-entitlements-um-i2-p5-reply.md` |
 
 ## Summary
 

@@ -7,7 +7,7 @@
 | Cc | IAM — Audit Log (new entry type; accepted in their reply of 1 December 2026, ships in `iam-audit-log` v0.6.0) |
 | Date | 1 December 2026 |
 | Replying to | Usage & Metering — Hand-off to Commercial Entitlements: ENT-O7 and the `metering_correction` Disposition (1 December 2026) |
-| Entitlements | Branch `feat/ent-d11-shortfall-resolution` (LLD rev 1.45, migration 000011). Not yet merged. Nothing is deployed to AWS yet |
+| Entitlements | PR [#30](https://github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements-service/pull/30) (LLD rev 1.45, migration 000011). Not yet merged. Nothing is deployed to AWS yet |
 
 Thanks, all five were right. We chose to **build ENT-D11 as the LLD and HLD §11.4 specify**, not to amend the design. So no HLD change is needed, and the gateway catalogue and AuthZ OP-G4 are already correct.
 
@@ -98,6 +98,6 @@ GET /api/v1/operator/quota-addon-shortfalls?status=open&limit=50&cursor=<next_cu
 
 | Item | Owner |
 |---|---|
-| Merge the branch | Entitlements |
+| Merge PR #30 | Entitlements |
 | Release `iam-audit-log` v0.6.0 (registers `billing.token_addon.shortfall_resolved`); then we turn the audit flag on per environment | Audit Log, then Entitlements |
 | Update your runbook's shortfall step (LLD §20) with the route and body above | Usage & Metering |
