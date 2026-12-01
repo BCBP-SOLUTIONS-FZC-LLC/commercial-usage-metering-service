@@ -6,6 +6,10 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ## [Unreleased]
 
+### Security
+
+- OpenTelemetry `v1.46.0` → `v1.47.0` (otel, sdk, trace, metric, otlptrace; GO-2026-6974, GO-2026-6975, reachable per govulncheck).
+
 ### Added — P1 schema, RLS and migrations
 
 - **Schema (LLD §4):** every table of §4.2 in `000001_initial_schema`, with `usage_events` partitioned by month: the current month and the next three, plus `usage_events_default`. The platform libraries apply their own tables first (`outbox_events`, `outbox_dead_letters`, `processed_events`, `pending_audit_entries`). `000002_platform_tables` adds RLS and the grants on them.
