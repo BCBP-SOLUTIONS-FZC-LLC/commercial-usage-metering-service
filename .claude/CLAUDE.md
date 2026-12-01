@@ -60,6 +60,8 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 - **Conversion:** `converted_at` is the `TenantConverted` envelope `time`, the moment Entitlements resets at (LLD §8.8). `FEATURE_CONVERSION_RESET=true`.
 - **Operator routes:** re-check `platform_operator` (membership in comma-joined `x-tenant-roles`); `reason` required on UM-O2, UM-O4, UM-O5 (LLD §10.4).
 - **Pod identity:** every pod runs as ServiceAccount `commercial-usage-metering` with `app.kubernetes.io/name: commercial-usage-metering`; workloads differ by `app.kubernetes.io/component` (LLD §13.1). `test/helm` enforces it.
+- **`UsagePeriodClosed` hold (Audit Log D-33):** don't enable period closes in a shared environment until Audit Log confirms the `usage-audit-q` filter is set there. A new `usage-events` type that should be audited is handed off to Audit Log before it is published.
+- **LLD changes:** the approved LLD isn't edited during the build. Add each change to `docs/lld/rev-0.6-pending.md`.
 - **Contracts owned elsewhere are not changed here.** If Entitlements, the AI team or Platform edge code disagrees with the LLD, report it (contract-checker agent).
 - **Open with the AI team:** usage feed (UM-OQ-12) is built against the LLD schema behind a pinned copy and a contract test; the Gateway allow-list renderer (UM-OQ-11) is an interface plus a stub.
 
