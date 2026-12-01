@@ -53,7 +53,9 @@ type TrialThresholds struct {
 	SecondAllocationTenants TrialMetric `json:"second_allocation_tenants_pct"`
 	SecondAllocationTokens  TrialMetric `json:"second_allocation_tokens_pct"`
 	// AddonExhausted: of all trial tenants (HLD P-4A), the share that used
-	// all their add-on capacity and did not convert in the month.
+	// all their add-on capacity and did not convert in the month. Capacity
+	// includes granted packs, so this is an upper bound: Finance computes
+	// P-4A from it with Billing's trial purchases (FN-E-2, option a).
 	AddonExhausted   TrialMetric `json:"addon_exhausted_tenants_pct"`
 	EnterpriseTokens TrialMetric `json:"enterprise_trial_tokens_pct"`
 }

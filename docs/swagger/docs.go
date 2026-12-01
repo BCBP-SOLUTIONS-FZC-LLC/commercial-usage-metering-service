@@ -669,7 +669,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "addon_exhausted_tenants_pct": {
-                    "description": "AddonExhausted: of all trial tenants (HLD P-4A), the share that used\nall their add-on capacity and did not convert in the month.",
+                    "description": "AddonExhausted: of all trial tenants (HLD P-4A), the share that used\nall their add-on capacity and did not convert in the month. Capacity\nincludes granted packs, so this is an upper bound: Finance computes\nP-4A from it with Billing's trial purchases (FN-E-2, option a).",
                     "allOf": [
                         {
                             "$ref": "#/definitions/domain.TrialMetric"
