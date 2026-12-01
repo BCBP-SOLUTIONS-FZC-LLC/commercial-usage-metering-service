@@ -208,6 +208,102 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/operator/usage/reconciliation-runs": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Start a usage-versus-provider-invoice reconciliation run (UM-O2)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Replayed for 24 h",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Run",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.reconRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/http.reconStarted"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/usage/reconciliation-runs/{run_id}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Reconciliation run result and findings (UM-O3)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Run id",
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.ReconRun"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/usage/reports/trial-usage": {
+            "get": {
+                "produces": [
+                    "application/json",
+                    "text/csv"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Trial usage report (UM-O6)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "YYYY-MM; default the previous month",
+                        "name": "month",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.TrialReport"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/operator/usage/sync-drift": {
             "get": {
                 "produces": [
@@ -368,6 +464,97 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.ReconFinding": {
+            "type": "object",
+            "properties": {
+                "delta_tokens": {
+                    "type": "integer"
+                },
+                "dimension": {
+                    "type": "string"
+                },
+                "finding_id": {
+                    "type": "string"
+                },
+                "ingested_tokens": {
+                    "type": "integer"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "over_threshold": {
+                    "type": "boolean"
+                },
+                "provider_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.ReconRun": {
+            "type": "object",
+            "properties": {
+                "completed_at": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ReconFinding"
+                    }
+                },
+                "month": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "requested_by": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "source_kind": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "totals": {
+                    "$ref": "#/definitions/domain.ReconTotals"
+                }
+            }
+        },
+        "domain.ReconTotals": {
+            "type": "object",
+            "properties": {
+                "delta_pct": {
+                    "description": "null when the provider figure is 0",
+                    "type": "number"
+                },
+                "delta_tokens": {
+                    "type": "integer"
+                },
+                "ingested_tokens": {
+                    "type": "integer"
+                },
+                "provider_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
         "domain.TokenUsage": {
             "type": "object",
             "properties": {
@@ -394,6 +581,109 @@ const docTemplate = `{
                 },
                 "used": {
                     "type": "integer"
+                }
+            }
+        },
+        "domain.TrialMetric": {
+            "type": "object",
+            "properties": {
+                "breached": {
+                    "type": "boolean"
+                },
+                "threshold": {
+                    "description": "percent",
+                    "type": "number"
+                },
+                "value": {
+                    "description": "percent",
+                    "type": "number"
+                }
+            }
+        },
+        "domain.TrialReport": {
+            "type": "object",
+            "properties": {
+                "generated_at": {
+                    "type": "string"
+                },
+                "job_run_id": {
+                    "type": "string"
+                },
+                "month": {
+                    "type": "string"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.TrialRow"
+                    }
+                },
+                "thresholds": {
+                    "$ref": "#/definitions/domain.TrialThresholds"
+                }
+            }
+        },
+        "domain.TrialRow": {
+            "type": "object",
+            "properties": {
+                "addon_tokens_used": {
+                    "type": "integer"
+                },
+                "addons_exhausted_before_conversion": {
+                    "type": "boolean"
+                },
+                "converted_at": {
+                    "type": "string"
+                },
+                "plan_code": {
+                    "type": "string"
+                },
+                "second_allocation": {
+                    "type": "boolean"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tokens_after_boundary": {
+                    "type": "integer"
+                },
+                "tokens_by_backend": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
+                "trial_profile": {
+                    "type": "string"
+                },
+                "trial_profile_tokens_used": {
+                    "type": "integer"
+                },
+                "trial_tokens_total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.TrialThresholds": {
+            "type": "object",
+            "properties": {
+                "addon_exhausted_tenants_pct": {
+                    "description": "AddonExhausted: of all trial tenants (HLD P-4A), the share that used\nall their add-on capacity and did not convert in the month.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.TrialMetric"
+                        }
+                    ]
+                },
+                "enterprise_trial_tokens_pct": {
+                    "$ref": "#/definitions/domain.TrialMetric"
+                },
+                "second_allocation_tenants_pct": {
+                    "$ref": "#/definitions/domain.TrialMetric"
+                },
+                "second_allocation_tokens_pct": {
+                    "$ref": "#/definitions/domain.TrialMetric"
                 }
             }
         },
@@ -619,6 +909,34 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/http.totalsBody"
                     }
+                }
+            }
+        },
+        "http.reconRequest": {
+            "type": "object",
+            "properties": {
+                "month": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "source_kind": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.reconStarted": {
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "type": "string"
                 }
             }
         },

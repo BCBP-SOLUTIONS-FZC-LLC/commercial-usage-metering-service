@@ -13,7 +13,10 @@ func TestValidJob(t *testing.T) {
 		assert.NoError(t, validJob(j))
 	}
 	assert.Error(t, validJob(""))
-	assert.Error(t, validJob("partition-maintenance"), "P7")
+	assert.Error(t, validJob("vacuum"))
+	for j := range maintenanceJobs {
+		assert.NoError(t, validJob(j), j)
+	}
 }
 
 // §8.2 step 4: no reader without a URL or with APICOUNT_SOURCE=none.

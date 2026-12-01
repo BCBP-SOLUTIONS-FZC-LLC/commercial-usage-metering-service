@@ -6,6 +6,24 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ## [Unreleased]
 
+### Added — P7 reconciliation, trial-usage report, partitions, pruning
+
+- **UM-O2** `POST /api/v1/operator/usage/reconciliation-runs` and **UM-O3** `GET …/reconciliation-runs/:run_id` (§8.11), sysPool, nil-UUID operator routes.
+  - UM-O2 needs `reason`; `provider` `bedrock`, `source_kind` `cur` or `manual`, `month` ended, `source_ref` `s3://<RECON_SOURCE_BUCKET>/<key>` (B-55). `202 {run_id}`; the run executes in the api process within `RECON_RUN_TIMEOUT`.
+  - The run parses the CUR CSV (`RECON_CSV_COLUMNS`, provisional default; B-55), maps model ids through `PROVIDER_MODEL_MAP` (an unmapped id is an `unmapped_model` finding, over threshold), sums the month's `usage_events` by backend and day (statement timeout raised to `RECON_RUN_TIMEOUT`), and writes totals, findings (`RECON_DELTA_PCT` 2 % or `RECON_DELTA_TOKENS` 1,000,000) and the AL-5 entry (`reconciliation.completed`; system actor, no operator id in metadata) in one transaction.
+  - A failure (or a panic) marks the run `failed` with `last_error` (UM-O3 `error`) and writes `reconciliation.failed`; it can be started again with the same source under the same `run_id` (B-57). So can a run still `running` after twice `RECON_RUN_TIMEOUT` (a pod restart interrupted it); at api start such runs are marked failed. Otherwise `409 RUN_EXISTS`.
+  - S3 through `aws-sdk-go-v2/service/s3` (`internal/adapter/outbound/s3source`); `AWS_ENDPOINT_URL` switches to path-style for floci.
+- **UM-O6** `GET /api/v1/operator/usage/reports/trial-usage?month=` (§8.13): JSON, or CSV with `Accept: text/csv`; `404 REPORT_NOT_FOUND` (B-59).
+- **`cmd/jobs`** new jobs:
+  - **`trial-usage-report`** builds the previous month once: one row per trial tenant and the four P-4A metrics (add-on exhaustion over all trial tenants, as HLD P-4A says); skipped while any period of the month is open (`not_closed`, B-61). The report and its AL-5 entry commit together.
+  - **`partition-maintenance`** creates partitions for this month and the next three, drops those past `RAW_USAGE_RETENTION_MONTHS` (13, minimum 4) under a 5 s `lock_timeout`, and logs rows in `usage_events_default` (B-56).
+  - **`outbox-prune`** (8 days) and **`processed-events-prune`** (14 days, the three consumer queues; also `idempotency_records` past 24 h, B-60).
+- **Migration `000005`:** `usage_drop_event_partitions(date)` (SECURITY DEFINER, `usage_system` only, refuses a cut-off later than three months ago) and `reconciliation_runs.last_error`.
+- **Metrics** (B-58): `reconciliation_delta_tokens{provider}` and `reconciliation_over_threshold_findings{provider}` (api gauges, set on the replica that ran the run), `partition_default_rows` (worker gauge).
+- **Config:** `RECON_SOURCE_BUCKET`, `RECON_CSV_COLUMNS`, `PROVIDER_MODEL_MAP`, `RECON_DELTA_PCT`, `RECON_DELTA_TOKENS`, `RECON_RUN_TIMEOUT`, `RAW_USAGE_RETENTION_MONTHS` (`.env-example`).
+- **Swagger** regenerated (UM-O2, UM-O3, UM-O6).
+- **Not in P7:** the CUR columns await Finance (UM-OQ-13). CronJob manifests, alert rules and policies for the new routes come with P8. Rows in the default partition are not moved automatically (B-56).
+
 ### Added — P6 tenant, internal and operator APIs; AL-5
 
 - **UM-T1** `GET /api/v1/tenants/:id/usage` and **UM-I1** `GET /api/v1/internal/tenants/:id/usage` (§5.4): the open period's usage, limit (V + Sc), remaining, plan quota and add-on split, status (`QUOTA_WARNING_PCT`), activation per target and ingest freshness.

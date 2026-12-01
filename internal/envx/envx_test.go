@@ -39,6 +39,11 @@ func TestReaders(t *testing.T) {
 	t.Setenv("X_I", "-2")
 	assert.Equal(t, 1, Int("X_I", 1), "must be positive")
 
+	t.Setenv("X_F", "2.5")
+	assert.Equal(t, 2.5, Float("X_F", 1))
+	t.Setenv("X_F", "-1")
+	assert.Equal(t, 1.0, Float("X_F", 1), "must be positive")
+
 	t.Setenv("X_D", "90s")
 	assert.Equal(t, 90*time.Second, Duration("X_D", time.Second))
 	t.Setenv("X_D", "soon")

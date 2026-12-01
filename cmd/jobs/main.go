@@ -5,8 +5,14 @@
 //     PERIOD_OVERDUE_AFTER and retry pending settlements (§8.6, §8.10).
 //   - late-usage-reclose (20 3 * * *): re-close periods that received late
 //     records (§9.4).
+//   - trial-usage-report (0 5 * * *): the previous month's trial usage, once
+//     (§8.13).
+//   - partition-maintenance (0 1 * * *): usage_events partitions ahead, and
+//     the drop past RAW_USAGE_RETENTION_MONTHS (UE-3, §15.3).
+//   - outbox-prune (0 2 * * *) and processed-events-prune (30 2 * * *):
+//     8 and 14 days (§15.3); the latter also prunes idempotency_records
+//     past 24 h (§4.2.13).
 //
-// partition-maintenance, trial-usage-report and the prune jobs arrive in P7.
 // Jobs run on the usage_system pool with PG_JOB_STATEMENT_TIMEOUT and exit
 // non-zero when any tenant failed, so the CronJob shows it.
 package main
@@ -44,7 +50,8 @@ import (
 
 const serviceName = "commercial-usage-metering"
 
-var jobs = []string{"period-close", "period-close-catchup", "late-usage-reclose"}
+var jobs = []string{"period-close", "period-close-catchup", "late-usage-reclose",
+	"trial-usage-report", "partition-maintenance", "outbox-prune", "processed-events-prune"}
 
 func main() {
 	job := flag.String("job", "", "one of: "+strings.Join(jobs, ", "))
@@ -99,6 +106,18 @@ func run(job string) error {
 	auditSetup, err := postgres.NewAuditFromEnv(ctx, pool, log)
 	if err != nil {
 		return fmt.Errorf("platform-audit: %w", err)
+	}
+	if maintenanceJobs[job] {
+		start := time.Now()
+		fields, err := runMaintenance(ctx, job, pool, auditSetup.Enqueuer, log)
+		fields["duration_s"] = strconv.FormatFloat(time.Since(start).Seconds(), 'f', 1, 64)
+		if err != nil {
+			fields["error"] = err.Error()
+			log.Error("job failed", fields)
+			return err
+		}
+		log.Info("job finished", fields)
+		return nil
 	}
 
 	ent, err := entitlementsclient.New(entitlementsclient.Config{

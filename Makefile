@@ -36,6 +36,7 @@ TEST_INTERNAL_PKGS := ./cmd/server/... \
                       ./internal/adapter/inbound/consumer/... \
                       ./internal/adapter/outbound/valkey/... \
                       ./internal/adapter/outbound/ratelimitconfig/... \
+                      ./internal/adapter/outbound/s3source/... \
                       ./internal/envx/... \
                       ./internal/adapter/inbound/feed/... \
                       ./internal/adapter/outbound/eventbus/... \
@@ -127,7 +128,7 @@ help:
 	@echo "  make run                 - run the server locally (go run)"
 	@echo "  make run-ingest          - run the ingest process locally (ports 8081/9091)"
 	@echo "  make run-worker          - run the worker locally (ports 8082/9092)"
-	@echo "  make run-job JOB=<name>  - run one CronJob (period-close, period-close-catchup, late-usage-reclose)"
+	@echo "  make run-job JOB=<name>  - run one CronJob (period-close, period-close-catchup, late-usage-reclose, trial-usage-report, partition-maintenance, outbox-prune, processed-events-prune)"
 	@echo "  make migrate             - apply migrations to DATABASE_MIGRATE_URL"
 	@echo "  make build               - compile server, migrate, ingest, worker and jobs to bin/"
 	@echo "  make cover               - coverage HTML report"

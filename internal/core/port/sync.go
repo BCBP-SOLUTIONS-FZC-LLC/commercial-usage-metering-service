@@ -191,6 +191,9 @@ type SyncGauges struct {
 	PendingSyncs      int
 	OldestSyncRequest time.Duration
 	PeriodsOverdue    int // not closed PERIOD_OVERDUE_AFTER after their end (§8.6)
+	// DefaultPartitionRows counts usage_events rows in the default partition
+	// (UE-3, UsageMeteringPartitionMissing).
+	DefaultPartitionRows int64
 }
 
 // ErrTargetNotConfigured is returned by a LimitRenderer for a target with no

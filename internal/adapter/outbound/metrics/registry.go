@@ -71,6 +71,11 @@ var (
 	PeriodCloseDurationSeconds prometheus.Observer
 	AddonSettlementsTotal      *prometheus.CounterVec
 	AddonTokensReportedTotal   *prometheus.CounterVec
+
+	// Reconciliation and partitions (§8.11, §11.3, UE-3).
+	ReconciliationDeltaTokens           *prometheus.GaugeVec
+	ReconciliationOverThresholdFindings *prometheus.GaugeVec
+	PartitionDefaultRows                prometheus.Gauge
 )
 
 func must[T any](v T, err error) T {
@@ -163,7 +168,30 @@ func Register() {
 			"commercial_usage_metering_addon_tokens_reported_total",
 			"Add-on tokens recorded by Entitlements through ENT-I3, by kind.",
 			"kind"))
+		ReconciliationDeltaTokens = must(gincommon.NewGaugeVec(nil,
+			"commercial_usage_metering_reconciliation_delta_tokens",
+			"Ingested minus provider tokens of the last completed reconciliation run, by provider.",
+			"provider"))
+		ReconciliationOverThresholdFindings = must(gincommon.NewGaugeVec(nil,
+			"commercial_usage_metering_reconciliation_over_threshold_findings",
+			"Over-threshold findings of the last completed reconciliation run, by provider.",
+			"provider"))
+		PartitionDefaultRows = must(gincommon.NewGauge(nil,
+			"commercial_usage_metering_partition_default_rows",
+			"Rows in usage_events_default: a month without its partition (UE-3)."))
 	})
+}
+
+// Recon implements port.ReconObserver. No-ops before Register.
+type Recon struct{}
+
+// ReconCompleted sets the last run's delta and over-threshold findings.
+func (Recon) ReconCompleted(provider string, delta int64, overThreshold int) {
+	if ReconciliationDeltaTokens == nil {
+		return
+	}
+	ReconciliationDeltaTokens.WithLabelValues(provider).Set(float64(delta))
+	ReconciliationOverThresholdFindings.WithLabelValues(provider).Set(float64(overThreshold))
 }
 
 // ObserveEntitlementsRequest records one Entitlements call. It is the
@@ -320,6 +348,7 @@ func (Sync) Gauges(g port.SyncGauges) {
 	}
 	CeilingMissingMaxAgeSeconds.Set(g.MissingMaxAge.Seconds())
 	PeriodsOverdue.Set(float64(g.PeriodsOverdue))
+	PartitionDefaultRows.Set(float64(g.DefaultPartitionRows))
 	for r, n := range g.RestoresHeld {
 		RestoresHeld.WithLabelValues(string(r)).Set(float64(n))
 	}

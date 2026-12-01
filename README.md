@@ -4,7 +4,7 @@ Usage & Metering service for the Commercial domain. It counts each tenant's mete
 
 - **Design:** [`docs/lld/commercial-lld-usage-metering-service.md`](docs/lld/commercial-lld-usage-metering-service.md) (rev 0.5, approved), on Commercial HLD v0.73.
 - **Build plan:** [`docs/usage-metering-implementation-prompt.md`](docs/usage-metering-implementation-prompt.md), phases P0 to P8.
-- **Status:** P0–P6 built (scaffold, schema, domain and Entitlements client, ingest, limit path and lifecycle, period close, settlements and UM-I2, tenant/internal/operator APIs and AL-5). See [CHANGELOG.md](CHANGELOG.md).
+- **Status:** P0–P7 built (scaffold, schema, domain and Entitlements client, ingest, limit path and lifecycle, period close, settlements and UM-I2, tenant/internal/operator APIs and AL-5, reconciliation, trial-usage report, partitions and pruning). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 
@@ -35,5 +35,6 @@ Private modules (`platform-*`) need `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC
 | `POST /api/v1/operator/tenants/:id/usage/corrections` | UM-O4: metering correction (`reason`, `Idempotency-Key`) |
 | `POST /api/v1/operator/tenants/:id/usage/limit-sync` | UM-O5: queue a limit re-sync (`reason`, `Idempotency-Key`) |
 | `GET /api/v1/operator/usage/sync-drift` | UM-O7: lagging limit acknowledgements, all tenants |
-
-UM-O2, UM-O3 (reconciliation) and UM-O6 (trial-usage report) arrive in P7.
+| `POST /api/v1/operator/usage/reconciliation-runs` | UM-O2: reconcile a month against the provider export (`reason`, `Idempotency-Key`; `202 {run_id}`) |
+| `GET /api/v1/operator/usage/reconciliation-runs/:run_id` | UM-O3: a run's totals and findings |
+| `GET /api/v1/operator/usage/reports/trial-usage?month=` | UM-O6: trial usage report (JSON, or CSV with `Accept: text/csv`) |

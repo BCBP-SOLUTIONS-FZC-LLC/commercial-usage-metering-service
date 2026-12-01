@@ -44,7 +44,7 @@ type RouterConfig struct {
 
 	// Settlement enables UM-I2 (api process only).
 	Settlement *SettlementConfig
-	// Usage enables UM-T1 and UM-I1; Operator UM-O1, UM-O4, UM-O5, UM-O7.
+	// Usage enables UM-T1 and UM-I1; Operator UM-O1 to UM-O7.
 	Usage    *UsageConfig
 	Operator *OperatorConfig
 }

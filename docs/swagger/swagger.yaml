@@ -59,6 +59,66 @@ definitions:
       used:
         type: integer
     type: object
+  domain.ReconFinding:
+    properties:
+      delta_tokens:
+        type: integer
+      dimension:
+        type: string
+      finding_id:
+        type: string
+      ingested_tokens:
+        type: integer
+      key:
+        type: string
+      over_threshold:
+        type: boolean
+      provider_tokens:
+        type: integer
+    type: object
+  domain.ReconRun:
+    properties:
+      completed_at:
+        type: string
+      error:
+        type: string
+      findings:
+        items:
+          $ref: '#/definitions/domain.ReconFinding'
+        type: array
+      month:
+        type: string
+      provider:
+        type: string
+      reason:
+        type: string
+      requested_by:
+        type: string
+      run_id:
+        type: string
+      source_kind:
+        type: string
+      source_ref:
+        type: string
+      started_at:
+        type: string
+      status:
+        type: string
+      totals:
+        $ref: '#/definitions/domain.ReconTotals'
+    type: object
+  domain.ReconTotals:
+    properties:
+      delta_pct:
+        description: null when the provider figure is 0
+        type: number
+      delta_tokens:
+        type: integer
+      ingested_tokens:
+        type: integer
+      provider_tokens:
+        type: integer
+    type: object
   domain.TokenUsage:
     properties:
       activation:
@@ -77,6 +137,75 @@ definitions:
         type: boolean
       used:
         type: integer
+    type: object
+  domain.TrialMetric:
+    properties:
+      breached:
+        type: boolean
+      threshold:
+        description: percent
+        type: number
+      value:
+        description: percent
+        type: number
+    type: object
+  domain.TrialReport:
+    properties:
+      generated_at:
+        type: string
+      job_run_id:
+        type: string
+      month:
+        type: string
+      rows:
+        items:
+          $ref: '#/definitions/domain.TrialRow'
+        type: array
+      thresholds:
+        $ref: '#/definitions/domain.TrialThresholds'
+    type: object
+  domain.TrialRow:
+    properties:
+      addon_tokens_used:
+        type: integer
+      addons_exhausted_before_conversion:
+        type: boolean
+      converted_at:
+        type: string
+      plan_code:
+        type: string
+      second_allocation:
+        type: boolean
+      tenant_id:
+        type: string
+      tokens_after_boundary:
+        type: integer
+      tokens_by_backend:
+        additionalProperties:
+          format: int64
+          type: integer
+        type: object
+      trial_profile:
+        type: string
+      trial_profile_tokens_used:
+        type: integer
+      trial_tokens_total:
+        type: integer
+    type: object
+  domain.TrialThresholds:
+    properties:
+      addon_exhausted_tenants_pct:
+        allOf:
+        - $ref: '#/definitions/domain.TrialMetric'
+        description: |-
+          AddonExhausted: of all trial tenants (HLD P-4A), the share that used
+          all their add-on capacity and did not convert in the month.
+      enterprise_trial_tokens_pct:
+        $ref: '#/definitions/domain.TrialMetric'
+      second_allocation_tenants_pct:
+        $ref: '#/definitions/domain.TrialMetric'
+      second_allocation_tokens_pct:
+        $ref: '#/definitions/domain.TrialMetric'
     type: object
   domain.UsageView:
     properties:
@@ -223,6 +352,24 @@ definitions:
         items:
           $ref: '#/definitions/http.totalsBody'
         type: array
+    type: object
+  http.reconRequest:
+    properties:
+      month:
+        type: string
+      provider:
+        type: string
+      reason:
+        type: string
+      source_kind:
+        type: string
+      source_ref:
+        type: string
+    type: object
+  http.reconStarted:
+    properties:
+      run_id:
+        type: string
     type: object
   http.totalsBody:
     properties:
@@ -450,6 +597,68 @@ paths:
           schema:
             $ref: '#/definitions/http.limitSyncResponse'
       summary: Force an ENT-I1 re-read and re-render for one tenant (UM-O5)
+      tags:
+      - operator
+  /api/v1/operator/usage/reconciliation-runs:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Replayed for 24 h
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Run
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/http.reconRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/http.reconStarted'
+      summary: Start a usage-versus-provider-invoice reconciliation run (UM-O2)
+      tags:
+      - operator
+  /api/v1/operator/usage/reconciliation-runs/{run_id}:
+    get:
+      parameters:
+      - description: Run id
+        in: path
+        name: run_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.ReconRun'
+      summary: Reconciliation run result and findings (UM-O3)
+      tags:
+      - operator
+  /api/v1/operator/usage/reports/trial-usage:
+    get:
+      parameters:
+      - description: YYYY-MM; default the previous month
+        in: query
+        name: month
+        type: string
+      produces:
+      - application/json
+      - text/csv
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.TrialReport'
+      summary: Trial usage report (UM-O6)
       tags:
       - operator
   /api/v1/operator/usage/sync-drift:

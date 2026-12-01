@@ -145,6 +145,43 @@ func storeCalls(ctx context.Context, tenant string) map[string]error {
 	_, _, err = qs.InsertCorrection(ctx, domain.Correction{ID: tenant, TenantID: tenant, PeriodStart: now,
 		Resource: domain.ResourceLLMTokens, Delta: 1, Reason: "r", OperatorID: tenant})
 	rec("InsertCorrection", err)
+	month := domain.MonthStart(now)
+	rs := postgres.ReconStore{}
+	_, err = rs.StartRun(ctx, port.NewReconRun{RunID: "00000000-0000-7000-8000-000000000005", Month: month,
+		Provider: "bedrock", SourceKind: "s3", SourceRef: "s3://b/k", RequestedBy: tenant, Reason: "r"})
+	rec("StartRun", err)
+	_, err = rs.IngestedByBackendDay(ctx, month, time.Second)
+	rec("IngestedByBackendDay", err)
+	rec("CompleteRun", rs.CompleteRun(ctx, "00000000-0000-7000-8000-000000000005", domain.ReconTotals{},
+		[]domain.ReconFinding{{FindingID: "00000000-0000-7000-8000-000000000006", Dimension: "backend", Key: "k"}}))
+	rec("FailRun", rs.FailRun(ctx, "00000000-0000-7000-8000-000000000005", "x"))
+	_, err = rs.FailStale(ctx, time.Hour)
+	rec("FailStale", err)
+	_, err = rs.Run(ctx, "00000000-0000-7000-8000-000000000005")
+	rec("Run", err)
+	ts := postgres.TrialReportStore{}
+	_, err = ts.ReportExists(ctx, month)
+	rec("ReportExists", err)
+	_, err = ts.UnclosedPeriods(ctx, month)
+	rec("UnclosedPeriods", err)
+	_, err = ts.TrialPeriods(ctx, month)
+	rec("TrialPeriods", err)
+	_, err = ts.TrialTenants(ctx, month)
+	rec("TrialTenants", err)
+	_, err = ts.SaveReport(ctx, domain.TrialReport{Month: month.Format("2006-01"), GeneratedAt: now,
+		JobRunID: "00000000-0000-7000-8000-000000000007"})
+	rec("SaveReport", err)
+	_, err = ts.Report(ctx, month)
+	rec("Report", err)
+	ms := postgres.MaintenanceStore{}
+	_, err = ms.EnsurePartitions(ctx, month, 1)
+	rec("EnsurePartitions", err)
+	_, err = ms.DropPartitionsBefore(ctx, month.AddDate(-30, 0, 0))
+	rec("DropPartitionsBefore", err)
+	_, err = ms.DefaultPartitionRows(ctx)
+	rec("DefaultPartitionRows", err)
+	_, err = ms.PruneIdempotency(ctx, time.Hour)
+	rec("PruneIdempotency", err)
 	if auditQ != nil {
 		rec("AuditEnqueue", auditQ.Enqueue(ctx, domain.AuditEntry{TenantID: tenant, EntryType: domain.AuditUsageCorrected,
 			Action: "a", SourceEventType: "S", OccurredAt: now, KeyParts: []string{"x"}}))

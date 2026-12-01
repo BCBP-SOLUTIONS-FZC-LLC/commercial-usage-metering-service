@@ -20,7 +20,7 @@ A migration on `origin/main` is never edited (the guard hook blocks it). Add `NN
 | Role | Created by | Use |
 |---|---|---|
 | `usage_app` | IaC (`scripts/init-db.sql` locally) | App pool, RLS enforced, tenant bound per transaction |
-| `usage_system` | IaC | sysPool (BYPASSRLS): ingest, worker, jobs, the api's outbox runner, consumers and audit drainer, non-tenant operator routes (UM-O7). Only `internal/adapter/outbound/postgres/syspool` opens it; arch-lint keeps it out of `adapters_inbound` |
+| `usage_system` | IaC | sysPool (BYPASSRLS): ingest, worker, jobs, the api's outbox runner, consumers and audit drainer, non-tenant operator routes (UM-O2, UM-O3, UM-O6, UM-O7). Only `internal/adapter/outbound/postgres/syspool` opens it; arch-lint keeps it out of `adapters_inbound` |
 | `usage_migrate` | IaC | DDL. Owns the schema. Needs `CREATE` on schema `public` |
 
 `btree_gist` is created by IaC (`init-db.sql` locally); 000001 re-declares it `IF NOT EXISTS`.
@@ -57,7 +57,7 @@ The app pool binds the tenant through pgcommon (`set_config('app.tenant_id', …
 | `processed_events` | — (consumers claim on the sysPool) | S I D |
 | `pending_audit_entries` | S I | S I U D (drainer) |
 
-Functions: `usage_current_tenant()` EXECUTE to both roles; `usage_ensure_event_partitions(date, int)` (SECURITY DEFINER) EXECUTE to `usage_system` only.
+Functions: `usage_current_tenant()` EXECUTE to both roles; `usage_ensure_event_partitions(date, int)` and `usage_drop_event_partitions(date)` (000005), both SECURITY DEFINER, EXECUTE to `usage_system` only.
 
 ## Invariants enforced by the database
 
@@ -108,12 +108,19 @@ The close job claims `closing` rows with `close_run_id IS NULL` as well as `open
 - **App pool, path tenant bound** (UM-T1, UM-I1, UM-O1, UM-O4, UM-O5). Reads: `tenant_metering`, `usage_periods`, `usage_events` (late tokens, for a re-close), `usage_counters`, `period_totals`, `addon_settlements`, `limit_sync_state`, `usage_corrections`, `ingest_progress`. No migration was needed: the P1 grants cover every write.
 - **UM-O4 on a closed period** runs the whole re-close on the app pool, in one transaction under the tenant advisory lock: `usage_corrections` I and U(`applied_revision`), `period_totals` I, `usage_periods` U, `addon_settlements` I, `outbox_events` I (`UsagePeriodClosed`), `pending_audit_entries` I (`commercial.usage.corrected`), `idempotency_records` S I; after commit, `addon_settlements` U when the `late_reclose` settlement is reported. A snapshot counts only late records ingested before `period_end + LATE_RECORD_REVISION_WINDOW` (B-46). `correction_id` is deterministic (B-46), and the insert is `ON CONFLICT (correction_id) DO NOTHING`.
 - **UM-O5** sets `tenant_metering.sync_requested_at` under the sync lock; the worker does the rest.
-- **UM-O7** is the one cross-tenant read: sysPool, `limit_sync_state` only.
-- **`idempotency_records`** is global (no RLS): UM-O4 and UM-O5 put the tenant in the key (`<route>:<tenant_id>:<key>`, B-51).
-- **AL-5 (`pending_audit_entries`):** tenant entries from the app pool (RLS `WITH CHECK`); `platform_tenant` entries from the jobs and the worker on the sysPool. The api's drainer reads every row on the sysPool. `CheckEnqueueAccess` runs at startup in api, worker and jobs.
+- **UM-O7** is P6's one cross-tenant read: sysPool, `limit_sync_state` only. P7 adds UM-O2 and `trial-usage-report` (below).
+- **`idempotency_records`** is global (no RLS): UM-O4 and UM-O5 put the tenant in the key (`<route>:<tenant_id>:<key>`, B-51); the non-tenant UM-O2 keys on `UM-O2:<key>` on the app pool with no tenant bound (no RLS on the table).
+- **AL-5 (`pending_audit_entries`):** tenant entries from the app pool (RLS `WITH CHECK`); `platform_tenant` entries from the jobs, the worker and the api (UM-O2's run) on the sysPool. The api's drainer reads every row on the sysPool. `CheckEnqueueAccess` runs at startup in api, worker and jobs.
 
 ## Partitions
 
 `usage_ensure_event_partitions(p_from, p_months)` creates `usage_events_YYYY_MM` for 1..24 months from `p_from`, idempotently. Creating a month whose rows already sit in `usage_events_default` fails.
 
-**For P7:** `partition-maintenance` must drop expired partitions (13 months) and move rows out of `usage_events_default`. Both need DETACH, ATTACH or DROP, which only the owner can do, so P7 adds a migration with SECURITY DEFINER functions (`search_path = pg_catalog, pg_temp`, schema-qualified names, EXECUTE to `usage_system` only).
+**P7 (`000005`):** `usage_drop_event_partitions(p_before)` (SECURITY DEFINER, `search_path = pg_catalog, pg_temp`, EXECUTE to `usage_system` only) drops `usage_events_YYYY_MM` partitions whose whole month is before the cut-off, never the default partition, and refuses a cut-off later than three months ago. `partition-maintenance` ensures this month and the next three, drops past `RAW_USAGE_RETENTION_MONTHS` (13, minimum 4) with `lock_timeout` 5 s (the drop locks `usage_events` ACCESS EXCLUSIVE; a timeout fails the job and the next day retries), and counts `usage_events_default` (the worker exports the count as `partition_default_rows`). Moving rows out of the default partition is not automated (B-56).
+
+## Reconciliation, trial report, pruning (P7)
+
+- **All sysPool** (global tables, no RLS): UM-O2 and UM-O3 use `reconciliation_runs` S I U and `reconciliation_findings` S I, and read every tenant's `usage_events`; `trial-usage-report` reads `usage_periods`, `period_totals`, `tenant_metering`, `usage_events` (tokens by backend) and writes `trial_usage_reports` (S I; unique month, so a second run is a no-op).
+- **`reconciliation_runs.last_error`** (new): why a run failed. A failed run, or one still `running` after twice `RECON_RUN_TIMEOUT`, restarts under its `run_id` via `ON CONFLICT (month, provider, source_ref) DO UPDATE … WHERE status = 'failed' OR (status = 'running' AND started_at < …)` (B-57). The month's `usage_events` sum runs with `statement_timeout` raised to `RECON_RUN_TIMEOUT` (`set_config(…, true)`); the api pool's default is 5 s.
+- **AL-5:** both writers enqueue `commercial.cross_tenant_job.ran` (`platform_tenant`) in the result's transaction.
+- **Prunes:** `outbox-prune` deletes published `outbox_events` past 8 days; `processed-events-prune` deletes `processed_events` past 14 days per consumer queue and `idempotency_records` past 24 h (B-60).

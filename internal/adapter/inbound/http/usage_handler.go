@@ -79,6 +79,9 @@ type OperatorConfig struct {
 	Ops         Operator
 	Idempotency Idempotent
 	Now         func() time.Time
+	// Recon enables UM-O2 and UM-O3, Reports UM-O6 (both on the sysPool).
+	Recon   Reconciler
+	Reports TrialReporter
 }
 
 func registerUsageRoutes(engine *gin.Engine, u *UsageConfig, o *OperatorConfig) {
@@ -95,6 +98,13 @@ func registerUsageRoutes(engine *gin.Engine, u *UsageConfig, o *OperatorConfig) 
 		op.POST("/tenants/:id/usage/corrections", operatorTenant, correctionHandler(*o))
 		op.POST("/tenants/:id/usage/limit-sync", operatorTenant, limitSyncHandler(*o))
 		op.GET("/usage/sync-drift", operatorPlatform, syncDriftHandler(*o))
+		if o.Recon != nil {
+			op.POST("/usage/reconciliation-runs", operatorPlatform, reconStartHandler(*o))
+			op.GET("/usage/reconciliation-runs/:run_id", operatorPlatform, reconRunHandler(*o))
+		}
+		if o.Reports != nil {
+			op.GET("/usage/reports/trial-usage", operatorPlatform, trialReportHandler(*o))
+		}
 	}
 }
 
@@ -348,10 +358,13 @@ func idempotent(c *gin.Context, idem Idempotent, route, tenant string, body []by
 		abort(c, probValidation, "Idempotency-Key is required")
 		return
 	}
-	ctx := port.WithTenant(c.Request.Context(), tenant)
 	// idempotency_records is global: the tenant is part of the key, so two
-	// tenants' keys never collide (§4.2.13).
-	key := route + ":" + tenant + ":" + raw
+	// tenants' keys never collide (§4.2.13). A non-tenant route (UM-O2)
+	// binds no tenant and keys on the route alone.
+	ctx, key := c.Request.Context(), route+":"+raw
+	if tenant != "" {
+		ctx, key = port.WithTenant(ctx, tenant), route+":"+tenant+":"+raw
+	}
 	h := sha256.Sum256(append([]byte(tenant+"\n"), body...))
 	status, stored, found, err := idem.Replay(ctx, key, h[:])
 	switch {

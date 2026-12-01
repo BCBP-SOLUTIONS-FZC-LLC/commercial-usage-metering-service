@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/inbox"
@@ -29,6 +30,12 @@ func NewIdempotencyRepository(pool *pgcommon.Pool, consumer string) (*Idempotenc
 		return nil, err
 	}
 	return &IdempotencyRepository{store: s}, nil
+}
+
+// Prune deletes this consumer's processed_events older than retention
+// (processed-events-prune, LLD §15.3: 14 days).
+func (r *IdempotencyRepository) Prune(ctx context.Context, retention time.Duration) (int64, error) {
+	return r.store.Prune(ctx, retention, 0)
 }
 
 // ProcessOnce claims the event id and runs fn in the claiming transaction;

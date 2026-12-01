@@ -681,6 +681,9 @@ func (SyncStore) Gauges(ctx context.Context, now time.Time, overdueAfter time.Du
 		WHERE status <> 'closed' AND period_end <= $1`, now.Add(-overdueAfter)).Scan(&g.PeriodsOverdue); err != nil {
 		return g, err
 	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM usage_events_default`).Scan(&g.DefaultPartitionRows); err != nil {
+		return g, err
+	}
 	return g, nil
 }
 

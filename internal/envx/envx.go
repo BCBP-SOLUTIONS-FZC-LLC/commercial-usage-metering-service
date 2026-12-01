@@ -66,6 +66,16 @@ func Int(key string, def int) int {
 	return def
 }
 
+// Float returns key parsed as a positive number, or def.
+func Float(key string, def float64) float64 {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
+			return f
+		}
+	}
+	return def
+}
+
 // Duration returns key parsed as a positive duration, or def.
 func Duration(key string, def time.Duration) time.Duration {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {

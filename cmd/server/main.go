@@ -182,6 +182,11 @@ func main() {
 		log.Error("usage routes", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
+	operator.Recon, operator.Reports, err = reportServices(context.Background(), sysPool, newS3Client(awsCfg), auditSetup.Enqueuer, log)
+	if err != nil {
+		log.Error("reconciliation and reports", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig:  cfg,
 		Settlement: settlementConfig(pool, ent),

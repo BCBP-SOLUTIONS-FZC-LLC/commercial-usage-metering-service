@@ -91,6 +91,7 @@ components:
       - internal/adapter/outbound/postgres
       - internal/adapter/outbound/entitlementsclient
       - internal/adapter/outbound/ratelimitconfig
+      - internal/adapter/outbound/s3source
 
   # Read-only rate-limit Valkey readers (LLD §8.2, §8.4.1, §18.3): the only
   # package that may use go-redis, and only MGET (USG-INV-12).
