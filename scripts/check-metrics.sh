@@ -146,7 +146,9 @@ rm -f "$TMPNAMES"
 hdr "Label vocabulary compliance"
 
 # Approved label vocabulary (Platform Observability Standard, Tier 3).
-APPROVED_LABELS="cause outcome limit_key disposition status shortfall kind consumer event_type profile reason violation_type"
+# This service's Tier 3 labels from LLD §11.2, plus consumer and event_type,
+# the Tier 1 labels the platform libraries use. Add one only with an LLD change.
+APPROVED_LABELS="source payer reason beyond_window task_class plan target outcome kind type resource provider route consumer event_type"
 
 TMPLAB=$(mktemp)
 # Extract labels from both styles:

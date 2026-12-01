@@ -73,6 +73,8 @@ Functions: `usage_current_tenant()` EXECUTE to both roles; `usage_ensure_event_p
 | USG-INV-8 | `addon_settlements.request_id` UNIQUE; `tokens_reported > 0`; `recorded` ⇔ `recorded_at` |
 | §4.2.7 (ENT-D13), supports USG-INV-12 | `gateway_tokens` never has `applied_apply_id`; `render_applies.target <> 'gateway_tokens'`; `observed_*` only for `gateway_tokens` |
 
+`usage_counters.evaluated` (P2) separates "never evaluated" from "evaluated as unlimited" (`evaluated_limit` NULL), which the §8.3 evaluation needs; LLD §4.2.4 lacks it (revision proposed).
+
 Not in the database (enforced by the code that writes, in later phases): TM-1 (`entitlement_version` only increases: a lower version is discarded, not an error), UP-2/UP-3 transitions.
 
 ## Partitions

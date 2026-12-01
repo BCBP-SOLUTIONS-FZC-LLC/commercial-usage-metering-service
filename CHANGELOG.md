@@ -10,6 +10,35 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 - OpenTelemetry `v1.46.0` → `v1.47.0` (otel, sdk, trace, metric, otlptrace; GO-2026-6974, GO-2026-6975, reachable per govulncheck).
 
+### Added — P2 domain and Entitlements client
+
+- **Domain** (`internal/core/domain`, standard library only):
+  - UTC calendar-month and conversion-split periods, and the `open → closing → closed` status rules (UP-2, UP-3).
+  - **§8.3 quota evaluation:** 80 % and 100 % crossings emit once; raise, lower and unlimited handling; a raised limit restores silently.
+  - **§8.5 add-on accounting:** the ceiling `L = V + Sc`, plus `Base`, `C`, `A`, `N` and `addon_consumed`. The UM-D1 base applies at computation, and nothing reported is ever taken back.
+  - **Settlement `request_id`:** UUID v5 over `{tenant}|{period_start}|{kind}|{seq}` in the namespace `NS_USAGE` (§8.6 step 4, USG-INV-8).
+  - Effective limits read from ENT-I1, with contract validation (CD-2: `api_rate_limit_rps` never null).
+- **Entitlements client** (`internal/adapter/outbound/entitlementsclient`, port `EntitlementsClient`): ENT-I1 and ENT-I3, one attempt per call.
+  - **Error classes (§8.4, §18.1):** classified by status and `errorCode`. Only ENT-I1 `404 NOT_FOUND` means an unknown tenant. `ROUTE_NOT_FOUND`, `405` and the other 4xx are client defects and are never retried. `409`, `5xx` and timeouts are retryable with the same request id.
+  - **Untrustworthy `201`:** an ENT-I3 `201` that can't be trusted is treated as retryable.
+  - **Headers:** `x-tenant-id`, `Idempotency-Key` = `request_id`, `x-correlation-id` when set, and `x-service-token` only when configured (dev, D-4).
+  - **Tracing:** OTel client spans named by route, never by path, so no tenant id appears in span names.
+- **First metric:** `commercial_usage_metering_entitlements_requests_total{route,outcome}` (§11.2), registered by the api process. Its alert arrives with the PrometheusRule (P8).
+- **Metric tooling:** `check-metrics.sh` now uses this service's §11.2 label vocabulary. `metrics-inventory.py` now parses the gincommon constructor style; before this, registry lint silently found nothing.
+- **Tests:** the §14.1 quota and add-on rows, including the §8.5 worked example row by row, UM-D1, the shortfall ceiling and trial. The request id is cross-checked against `google/uuid` v5. `httptest` covers every status and `errorCode` class, timeouts, transport failures, contract breaches and headers. A live contract test runs against Entitlements (§18.7; see `.claude/CLAUDE.md`).
+- **Review fixes before merge:**
+  - **§8.3 evaluation:** an upward crossing always offers the table's events (entering exceeded offers Warning then Exceeded), and the `quota_event_log` key drops duplicates. Callers enqueue only inserted rows. A raise that coincides with a crossing now emits. "Never evaluated" is its own flag, separate from "unlimited".
+  - **Schema:** `usage_counters.evaluated` (boolean, default false) is added to 000001, which is not yet on `main`, so the domain's "never evaluated" flag is stored. LLD §4.2.4 lacks it; an LLD revision is proposed.
+  - **Client:** a missing `value` key is invalid, not unlimited. ENT-I1 follows §8.4 step 2 exactly: only 5xx and timeouts are retried, and every other 4xx, including 409 and 429, is a defect. ENT-I3 statuses outside 400/401/403/404/405 are alerted and retried rather than failed. Redirects are never followed. A `201` must carry `tokens_consumed` and the same `request_id`. Tenant ids must be UUIDs.
+  - **Timestamps:** `DBTime` gives microsecond precision for stored moments and request ids, so a conversion-split id is the same before and after storage.
+- **The metric outcome `invalid`** (an ENT-I1 `200` breaking the contract, or an untrustworthy ENT-I3 `201`) is not in the LLD §11.2 outcome list; an LLD revision is proposed.
+- **LLD gap, decision needed:** Entitlements' as-built ENT-I1 `state` is `active, trial, grace_period, suspended, offboarded, provisioning`; both LLDs say `active | read_only | suspended`. The interim mapping:
+  - `trial` and `provisioning` are active;
+  - `grace_period` renders normally (past-due tenants keep access, HLD CD-42, CD-53);
+  - `suspended` is frozen;
+  - `offboarded` is not rendered.
+- **Found by the contract test:** internal routes on Entitlements `main` never bind the tenant GUC, so ENT-I3 always fails and ENT-I1 reports every tenant unknown on a Valkey miss. Reported to Entitlements (`docs/contract-findings/2026-11-30-entitlements.md`); this service is not adapted to it.
+
 ### Added — P1 schema, RLS and migrations
 
 - **Schema (LLD §4):** every table of §4.2 in `000001_initial_schema`, with `usage_events` partitioned by month: the current month and the next three, plus `usage_events_default`. The platform libraries apply their own tables first (`outbox_events`, `outbox_dead_letters`, `processed_events`, `pending_audit_entries`). `000002_platform_tables` adds RLS and the grants on them.

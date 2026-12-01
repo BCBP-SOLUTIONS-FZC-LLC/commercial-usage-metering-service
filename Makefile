@@ -31,6 +31,8 @@ TEST_HELM_PKGS     := ./test/helm/...
 TEST_INTERNAL_PKGS := ./cmd/server/... \
                       ./cmd/migrate/... \
                       ./internal/adapter/outbound/postgres/... \
+                      ./internal/adapter/outbound/entitlementsclient/... \
+                      ./internal/adapter/outbound/metrics/... \
                       ./internal/adapter/inbound/http/...
 
 # Every test/postgres/*.go test func calls t.Parallel() and spins its own
@@ -200,9 +202,9 @@ lint:
 	$(GO) tool golangci-lint run --build-tags=$(ALL_TEST_TAGS) ./...
 
 # metrics-lint: metric naming and registry lint over
-# internal/adapter/outbound/metrics/ (same script CI runs). The inventory
-# (docs/observability/metric-registry.md) and a /metrics scrape arrive with the
-# first service metrics.
+# internal/adapter/outbound/metrics/ (same script CI runs). The written
+# inventory (docs/observability/metric-registry.md, LLD §11.2) and a /metrics
+# scrape arrive with the observability phase (P8).
 .PHONY: metrics-lint
 metrics-lint:
 	bash .github/scripts/metricslint.sh

@@ -6,7 +6,7 @@
 # net/http, pgx and go-redis inside the adapters. The standard library is
 # always allowed; a new external import needs a `vendors` entry and a `canUse`.
 #
-# Components are added as their phases land (P1 postgres + syspool, P2 entitlementsclient,
+# Components are added as their phases land (P1 postgres + syspool, P2 entitlementsclient + metrics,
 # P3 consumer and eventbus, P4 valkey and ratelimitconfig, …).
 version: 3
 workdir: .
@@ -40,6 +40,10 @@ vendors:
     in: github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/**
   platformaudit:
     in: github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit/**
+  prometheus:
+    in: github.com/prometheus/client_golang/**
+  uuid:
+    in: github.com/google/uuid
   swagger:
     in:
       - github.com/swaggo/files
@@ -62,6 +66,12 @@ components:
   adapters_outbound:
     in:
       - internal/adapter/outbound/postgres
+      - internal/adapter/outbound/entitlementsclient
+
+  # Tier 3 metrics (commercial_usage_metering_*, LLD §11.2). Recorders are
+  # injected into adapters by cmd/*, so no adapter imports this package.
+  observability:
+    in: internal/adapter/outbound/metrics
 
   # The BYPASSRLS usage_system pool (LLD §4.3, §10.3). Only composition roots
   # for ingest, the worker, the jobs and the non-tenant operator wiring may
@@ -112,6 +122,13 @@ deps:
       - pgx
       - platformevents
       - platformaudit
+      - gincommon
+      - uuid
+
+  observability:
+    canUse:
+      - gincommon
+      - prometheus
 
   pg_system:
     mayDependOn:
@@ -131,6 +148,7 @@ deps:
       - adapters_inbound
       - adapters_outbound
       - pg_system
+      - observability
       - docs_swagger
     canUse:
       - gin
