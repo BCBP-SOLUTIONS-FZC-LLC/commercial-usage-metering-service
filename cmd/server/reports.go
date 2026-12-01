@@ -22,7 +22,7 @@ import (
 )
 
 // curColumns reads RECON_CSV_COLUMNS (JSON {date, model, tokens[],
-// token_unit}); unset gives the provisional layout (B-55).
+// token_unit}); unset gives Finance's approved layout (FN-A, B-55).
 func curColumns() (domain.CURColumns, error) {
 	cols := domain.DefaultCURColumns
 	if v := strings.TrimSpace(os.Getenv("RECON_CSV_COLUMNS")); v != "" {

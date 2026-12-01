@@ -282,3 +282,24 @@ func TestReconService(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "x", r.RunID)
 }
+
+// FN-D: exact keys win; "*" is a suffix wildcard only, the longest prefix
+// wins; anything else is unmapped.
+func TestMapModel(t *testing.T) {
+	m := map[string]string{
+		"anthropic.claude-sonnet-*":         "sonnet",
+		"anthropic.claude-sonnet-4-special": "exact",
+		"anthropic.*":                       "anthropic",
+		"mistral.*":                         "mistral",
+		"*.middle-*":                        "never",
+		"amazon.nova-lite-v1:0":             "",
+	}
+	assert.Equal(t, "sonnet", domain.MapModel(m, "anthropic.claude-sonnet-4-20250514-v1:0"))
+	assert.Equal(t, "exact", domain.MapModel(m, "anthropic.claude-sonnet-4-special"))
+	assert.Equal(t, "anthropic", domain.MapModel(m, "anthropic.claude-opus-4-v1:0"), "the shorter prefix when the longer does not match")
+	assert.Equal(t, "mistral", domain.MapModel(m, "mistral.large-2407-v1:0"))
+	assert.Empty(t, domain.MapModel(m, "apac.anthropic.claude-sonnet-4-v1:0"), "prefix only: an inference profile id is unmapped")
+	assert.Empty(t, domain.MapModel(m, "x.middle-y"), "a wildcard not at the end never matches")
+	assert.Empty(t, domain.MapModel(m, "amazon.nova-lite-v1:0"), "an empty backend is unmapped")
+	assert.Empty(t, domain.MapModel(m, "cohere.command-r"))
+}

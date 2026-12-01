@@ -53,7 +53,8 @@ func (t ReconThresholds) Over(provider, delta int64) bool {
 // CURColumns maps the provider export's header names (RECON_CSV_COLUMNS):
 // the day, the provider model id, and the token columns summed per row,
 // times TokenUnit (1 when tokens are counted singly, 1000 for thousands).
-// The format is provisional until Finance confirms it (UM-OQ-13, B-55).
+// The default is the layout Finance approved (FN-A, B-55): names are
+// case-sensitive, other columns are ignored.
 type CURColumns struct {
 	Date      string   `json:"date"`
 	Model     string   `json:"model"`
@@ -61,7 +62,7 @@ type CURColumns struct {
 	TokenUnit int64    `json:"token_unit"`
 }
 
-// DefaultCURColumns is the provisional layout.
+// DefaultCURColumns is Finance's approved layout (FN-A).
 var DefaultCURColumns = CURColumns{Date: "usage_date", Model: "model_id", Tokens: []string{"input_tokens", "output_tokens"}, TokenUnit: 1}
 
 // ModelDay is a provider model id on a UTC day.
@@ -194,6 +195,24 @@ type ReconTotals struct {
 	DeltaPct       *float64 `json:"delta_pct"` // null when the provider figure is 0
 }
 
+// MapModel maps a provider model id to a backend (PROVIDER_MODEL_MAP, FN-D):
+// an exact key wins; otherwise the longest key ending in "*" whose prefix the
+// id starts with. "*" is only a suffix wildcard. "" when nothing matches.
+func MapModel(modelMap map[string]string, model string) string {
+	if b, ok := modelMap[model]; ok {
+		return b
+	}
+	best, bestLen := "", -1
+	for k, b := range modelMap {
+		prefix, ok := strings.CutSuffix(k, "*")
+		if !ok || strings.Contains(prefix, "*") || !strings.HasPrefix(model, prefix) || len(prefix) <= bestLen {
+			continue
+		}
+		best, bestLen = b, len(prefix)
+	}
+	return best
+}
+
 // Reconcile compares the provider's tokens with this service's (§8.11 steps
 // 1–3): provider model ids map to backends through modelMap; an unmapped id
 // is never dropped or guessed but becomes an unmapped_model finding, always
@@ -205,7 +224,7 @@ func Reconcile(provider map[ModelDay]int64, ingested map[BackendDay]int64, model
 	var tot ReconTotals
 	for k, v := range provider {
 		tot.ProviderTokens += v
-		if b, ok := modelMap[k.Model]; ok && b != "" {
+		if b := MapModel(modelMap, k.Model); b != "" {
 			prov[BackendDay{Backend: b, Day: k.Day}] += v
 		} else {
 			unmapped[k.Model] += v
