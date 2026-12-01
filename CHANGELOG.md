@@ -6,6 +6,10 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ## [Unreleased]
 
+### Security
+
+- OpenTelemetry `v1.46.0` → `v1.47.0` (otel, sdk, trace, metric, otlptrace; GO-2026-6974, GO-2026-6975, reachable per govulncheck).
+
 ### Added — P8 deploy and observability
 
 - **Full Helm chart** (LLD §13):
@@ -36,7 +40,6 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - `make helm-access-check` adds the CD-19 access matrix and chart contract tests.
   - The release deploys with the account values from environment variables instead of `existingSecret`, and waits on all three rollouts.
 - **Fixed:** the metric-naming lint matched `ServiceName:` in a test file.
-- **Security:** OpenTelemetry `v1.46.0` → `v1.47.0` (otel, sdk, trace, metric, otlptrace; GO-2026-6974, GO-2026-6975, reachable per govulncheck).
 - **Fixed:** the api and ingest now initialise platform-events' metrics (`events.InitMetrics`); without it `platform_dlq_depth` and `platform_outbox_pending_events` were never recorded. The api samples queue depth (`SQS_QUEUE_DEPTH_INTERVAL=60s`).
 - **Before the first deployment:**
   - the go-live gates (LLD §13.4);
