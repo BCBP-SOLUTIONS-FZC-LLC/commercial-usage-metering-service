@@ -8,6 +8,7 @@
 | Checked | `commercial-billing-service` `origin/main` @ `d0d7578`: `api/asyncapi.yaml`, `internal/adapters/consumer/consumer.go`, `internal/adapters/postgres/consumer_repositories.go`, `eventbus/schemas/usage_period_closed.json`, `test/contract/`, `deploy/helm/values.yaml` |
 | Our side | Usage & Metering LLD rev 0.5 §7.2.4, as built in phase P5 (branch `feat/usage-metering-p3-p8`, commit `d290a0a`). The contract is `api/asyncapi.yaml` `UsagePeriodClosedPayload` in `commercial-usage-metering-service` |
 | Severity | Low. Your consumer is off (`USAGE_BILLING_CONSUMER_ENABLED: "false"`), and your upsert already handles everything below |
+| Status | **Answered, 1 Dec 2026:** B-1 to B-5 done in Billing LLD rev 0.79 (branch `docs/usage-period-closed-bl-oq-24`, not yet merged). BL-OQ-24 closed; contract test vendors our schema at `d290a0a` (identical to ours); upsert orders by `revision`, then envelope time. Reply: `2026-12-01-billing-usage-period-closed-reply.md` |
 
 ## Summary
 
