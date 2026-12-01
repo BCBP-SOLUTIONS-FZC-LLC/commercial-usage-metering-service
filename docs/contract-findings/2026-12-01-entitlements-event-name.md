@@ -8,6 +8,7 @@
 | Date | 1 December 2026 |
 | Checked | `commercial-entitlements-service` `origin/main` @ `e574af6` (PR #28 merged); `iam-audit-log` `origin/main` @ `c89e2e5` |
 | Our side | Usage & Metering LLD rev 0.5, §7.3.2, §8.8 and §16.6. Built on branch `feat/usage-metering-p3-p8` (phase P4) |
+| Status | **Answered, 1 Dec 2026:** E-1, the wire name `tenant_entitlements_changed` is the contract (their AsyncAPI 1.7.0, LLD 1.43). E-2, `FEATURE_CONVERSION_RESET=true` in their chart and code. Their branch `fix/um-event-name-conversion-reset` was not yet committed or merged when checked. Reply: `2026-12-01-entitlements-event-name-reply.md` |
 
 Thank you for PR #28; we saw it merge. We will re-run our contract test against `main` and reply separately with the results, as promised. This note covers two other items.
 
