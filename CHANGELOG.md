@@ -18,7 +18,8 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - **`trial-usage-report`** builds the previous month once: one row per trial tenant and the four P-4A metrics (add-on exhaustion over all trial tenants, as HLD P-4A says); skipped while any period of the month is open (`not_closed`, B-61). The report and its AL-5 entry commit together.
   - **`partition-maintenance`** creates partitions for this month and the next three, drops those past `RAW_USAGE_RETENTION_MONTHS` (13, minimum 4) under a 5 s `lock_timeout`, and logs rows in `usage_events_default` (B-56).
   - **`outbox-prune`** (8 days) and **`processed-events-prune`** (14 days, the three consumer queues; also `idempotency_records` past 24 h, B-60).
-- **Migration `000005`:** `usage_drop_event_partitions(date)` (SECURITY DEFINER, `usage_system` only, refuses a cut-off later than three months ago) and `reconciliation_runs.last_error`.
+- **Migration `000005`:** `usage_drop_event_partitions(date)` (SECURITY DEFINER, `usage_system` only, refuses a cut-off later than three months ago), `reconciliation_runs.last_error`, `period_totals.late_tokens` and `trial_profile`, `tenant_metering.last_trial_profile`.
+- **Fixed (close, P5):** the trial part of a converted tenant closes as trial, with its profile, though the post-conversion ENT-I1 read has cleared the tenant's flags; `UsagePeriodClosed.is_trial` follows (B-63). A re-close keeps the late tokens of the last revision once the month's raw rows are dropped (B-62).
 - **Metrics** (B-58): `reconciliation_delta_tokens{provider}` and `reconciliation_over_threshold_findings{provider}` (api gauges, set on the replica that ran the run), `partition_default_rows` (worker gauge).
 - **Config:** `RECON_SOURCE_BUCKET`, `RECON_CSV_COLUMNS`, `PROVIDER_MODEL_MAP`, `RECON_DELTA_PCT`, `RECON_DELTA_TOKENS`, `RECON_RUN_TIMEOUT`, `RAW_USAGE_RETENTION_MONTHS` (`.env-example`).
 - **Swagger** regenerated (UM-O2, UM-O3, UM-O6).

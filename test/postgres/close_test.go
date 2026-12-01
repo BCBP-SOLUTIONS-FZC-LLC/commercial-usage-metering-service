@@ -372,3 +372,46 @@ func TestSettle_UMI2(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 }
+
+// B-63: the trial part of a converted tenant closes as trial with its
+// profile, although the ENT-I1 read after the conversion has cleared the
+// tenant's flags; the paid part closes as paid.
+func TestClose_TrialPartAfterConversion(t *testing.T) {
+	d := newDB(t)
+	ctx := context.Background()
+	tenant := newTenant()
+	profile := "reduced"
+	trial := proSet(tenant, 6_000_000, 0)
+	trial.TrialProfile = &profile
+	novUsage(t, d, tenant, trial, 1_000)
+	conv := novStart.AddDate(0, 0, 15)
+	tx := postgres.NewTxRunner(d.system)
+	require.NoError(t, tx.RunInTx(ctx, func(ctx context.Context) error {
+		return postgres.LifecycleStore{}.SplitAtConversion(ctx, tenant, conv, conv, true)
+	}))
+	paid := proSet(tenant, 6_000_000, 0)
+	paid.Version = 45
+	require.NoError(t, tx.RunInTx(ctx, func(ctx context.Context) error {
+		return postgres.SyncStore{}.SaveEffectiveLimits(ctx, paid)
+	}))
+
+	c := newCloser(t, d, false, decStart.Add(5*time.Minute))
+	_, err := c.svc.Close(ctx, false)
+	require.NoError(t, err)
+	var isTrial bool
+	var gotProfile *string
+	require.NoError(t, queryRow(ctx, d.system, `SELECT is_trial, trial_profile FROM period_totals
+		WHERE tenant_id = $1 AND period_start = $2 ORDER BY revision DESC LIMIT 1`, []any{tenant, novStart}, &isTrial, &gotProfile))
+	assert.True(t, isTrial, "the trial part")
+	require.NotNil(t, gotProfile)
+	assert.Equal(t, profile, *gotProfile)
+	var eventTrial bool
+	require.NoError(t, queryRow(ctx, d.system, `SELECT (payload -> 'data' ->> 'is_trial')::boolean FROM outbox_events
+		WHERE event_type = 'UsagePeriodClosed' AND tenant_id = $1 AND (payload -> 'data' ->> 'period_start')::timestamptz = $2`,
+		[]any{tenant, novStart}, &eventTrial))
+	assert.True(t, eventTrial, "UsagePeriodClosed of the trial part")
+	require.NoError(t, queryRow(ctx, d.system, `SELECT is_trial, trial_profile FROM period_totals
+		WHERE tenant_id = $1 AND period_start = $2 ORDER BY revision DESC LIMIT 1`, []any{tenant, conv}, &isTrial, &gotProfile))
+	assert.False(t, isTrial, "the paid part")
+	assert.Nil(t, gotProfile)
+}

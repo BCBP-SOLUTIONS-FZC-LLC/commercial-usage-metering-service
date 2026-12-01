@@ -189,7 +189,7 @@ func (TrialReportStore) UnclosedPeriods(ctx context.Context, month time.Time) (i
 
 const latestTrialTotals = `SELECT * FROM (
 		SELECT DISTINCT ON (t.tenant_id, t.period_start) t.tenant_id, t.period_start, t.plan_code, t.is_trial,
-			t.tokens_total, t.base_token_quota, t.addon_capacity, t.addon_consumed
+			t.trial_profile, t.tokens_total, t.base_token_quota, t.addon_capacity, t.addon_consumed
 		FROM period_totals t JOIN usage_periods p ON p.tenant_id = t.tenant_id AND p.period_start = t.period_start
 		WHERE p.month = $1::date
 		ORDER BY t.tenant_id, t.period_start, t.revision DESC) latest
@@ -203,7 +203,7 @@ func (TrialReportStore) TrialPeriods(ctx context.Context, month time.Time) ([]do
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT l.tenant_id::text, l.period_start, coalesce(l.plan_code, ''), m.trial_profile, l.tokens_total,
+	rows, err := tx.Query(ctx, `SELECT l.tenant_id::text, l.period_start, coalesce(l.plan_code, ''), l.trial_profile, l.tokens_total,
 			l.base_token_quota, l.addon_capacity, l.addon_consumed, m.converted_at
 		FROM (`+latestTrialTotals+`) l JOIN tenant_metering m ON m.tenant_id = l.tenant_id
 		ORDER BY l.tenant_id, l.period_start`, month)

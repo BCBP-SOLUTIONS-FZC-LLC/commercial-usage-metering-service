@@ -27,6 +27,8 @@ type CloseInputs struct {
 	LimitKnown bool
 	PlanCode   string
 	IsTrial    bool
+	// TrialProfile is the profile of a trial period (nil when not trial).
+	TrialProfile *string
 
 	S          int64 // Σ tokens_reported, pending + recorded (§8.5)
 	Sc         int64 // Σ tokens_covered, recorded
@@ -54,7 +56,9 @@ type PeriodTotals struct {
 	Revision           int
 	PlanCode           string
 	IsTrial            bool
+	TrialProfile       *string
 	TokensTotal        int64
+	LateTokens         int64 // the late tokens included (carried to a re-close, B-62)
 	TokensPlatform     int64
 	APIRequestsTotal   int64
 	BaseTokenQuota     *int64
@@ -103,8 +107,8 @@ func ComputeClose(in CloseInputs) (PeriodTotals, error) {
 	tokens := max(0, in.UsedTenant+in.LateTokens+in.Corrections)
 	t := PeriodTotals{
 		TenantID: in.TenantID, Period: in.Period, Revision: in.Revision,
-		PlanCode: in.PlanCode, IsTrial: in.IsTrial,
-		TokensTotal: tokens, TokensPlatform: in.UsedPlatform, APIRequestsTotal: max(0, in.APIRequests+in.APICorrections),
+		PlanCode: in.PlanCode, IsTrial: in.IsTrial, TrialProfile: in.TrialProfile,
+		TokensTotal: tokens, LateTokens: in.LateTokens, TokensPlatform: in.UsedPlatform, APIRequestsTotal: max(0, in.APIRequests+in.APICorrections),
 		AddonSettledMid: in.SettledMid, CorrectionsTotal: in.Corrections,
 		IngestComplete: in.IngestComplete, RunID: in.RunID, ClosedAt: in.ClosedAt,
 	}
@@ -200,4 +204,19 @@ func PeriodClosedEvent(t PeriodTotals) Event {
 		Limits: t.Limits, PeriodKind: t.Period.Kind, Revision: t.Revision, TokensPlatform: t.TokensPlatform,
 		IsTrial: t.IsTrial, PlanCode: plan, IngestComplete: t.IngestComplete, CloseRunID: t.RunID,
 	}}
+}
+
+// PeriodIsTrial says whether a period was trial (B-63): a period that ends
+// at or before the conversion moment was trial, one that starts at or after
+// it was not; otherwise (no conversion) the tenant's current flag decides.
+func PeriodIsTrial(p Period, convertedAt *time.Time, current bool) bool {
+	switch {
+	case convertedAt == nil:
+		return current
+	case !p.End.After(*convertedAt):
+		return true
+	case !p.Start.Before(*convertedAt):
+		return false
+	}
+	return current
 }

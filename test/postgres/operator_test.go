@@ -338,3 +338,38 @@ func TestCorrection_LateBeyondWindowExcluded(t *testing.T) {
 	_, tot := latestTotals(t, d, tenant, novStart)
 	assert.Equal(t, int64(5_401_000), tot.tokens, "the late 100,000 stays out")
 }
+
+// B-62: once the month's raw rows are gone (partition dropped, §15.3), a
+// correction re-closes with the late tokens the last revision included.
+func TestCorrection_LateCarriedAfterRawRowsDropped(t *testing.T) {
+	d := newDB(t)
+	ctx := context.Background()
+	tenant := newTenant()
+	novUsage(t, d, tenant, proSet(tenant, 6_000_000, 1_000_000), 5_400_000)
+	c := newCloser(t, d, true, decStart.Add(5*time.Minute))
+	_, err := c.svc.Close(ctx, false)
+	require.NoError(t, err)
+	late := novStart.AddDate(0, 0, 29)
+	_, err = ingestService(t, d, c.clock()).IngestBatch(ctx, []domain.UsageRecord{usage(tenant, late, 100_000, domain.PayerTenant)})
+	require.NoError(t, err)
+	c.advance(3 * time.Hour)
+	n, err := c.svc.Reclose(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	var lateTokens int64
+	require.NoError(t, queryRow(ctx, d.system, `SELECT late_tokens FROM period_totals WHERE tenant_id = $1 AND revision = 2`,
+		[]any{tenant}, &lateTokens))
+	assert.Equal(t, int64(100_000), lateTokens)
+
+	// The November partition cannot be dropped this close to now(); deleting
+	// the rows has the same effect on the re-close.
+	require.NoError(t, exec(ctx, d.super, `DELETE FROM usage_events WHERE tenant_id = $1`, tenant))
+	o := newOperators(t, d, decStart.AddDate(0, 0, 20), 0)
+	r, err := o.ops.Correct(asTenant(ctx, tenant), tenant, service.CorrectionInput{Month: novStart,
+		Resource: domain.ResourceLLMTokens, Delta: 10, Reason: "r", OperatorID: uuid.NewString()})
+	require.NoError(t, err)
+	require.NotNil(t, r.AppliedRevision)
+	rev, tot := latestTotals(t, d, tenant, novStart)
+	assert.Equal(t, 3, rev)
+	assert.Equal(t, int64(5_500_010), tot.tokens, "the late 100,000 is carried forward")
+}

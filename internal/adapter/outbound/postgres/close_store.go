@@ -183,12 +183,22 @@ func (cs CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.Clo
 	}
 	var version int64
 	var limits []byte
-	var plan, tier, trial *string
-	err = tx.QueryRow(ctx, `SELECT entitlement_version, effective_limits::text, plan_code, is_trial, trial_profile, model_tier, entitlements_read_at
+	var plan, tier, trial, lastTrial *string
+	var convertedAt *time.Time
+	var currentTrial bool
+	err = tx.QueryRow(ctx, `SELECT entitlement_version, effective_limits::text, plan_code, is_trial, trial_profile, model_tier,
+			entitlements_read_at, converted_at, last_trial_profile
 		FROM tenant_metering WHERE tenant_id = $1`, key.TenantID).
-		Scan(&version, &limits, &plan, &in.IsTrial, &trial, &tier, &s.ReadAt)
+		Scan(&version, &limits, &plan, &currentTrial, &trial, &tier, &s.ReadAt, &convertedAt, &lastTrial)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return s, err
+	}
+	// B-63: the conversion moment fixes whether this period was trial.
+	if in.IsTrial = domain.PeriodIsTrial(s.Period, convertedAt, currentTrial); in.IsTrial {
+		in.TrialProfile = trial
+		if in.TrialProfile == nil {
+			in.TrialProfile = lastTrial
+		}
 	}
 	if plan != nil {
 		in.PlanCode = *plan
@@ -209,12 +219,12 @@ func (cs CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.Clo
 		return s, err
 	}
 	s.NextSeq++
-	var total int64
+	var total, lastLate int64
 	var base *int64
 	var lastLimits []byte
-	err = tx.QueryRow(ctx, `SELECT tokens_total, base_token_quota, addon_capacity, limits::text FROM period_totals
+	err = tx.QueryRow(ctx, `SELECT tokens_total, base_token_quota, addon_capacity, limits::text, late_tokens FROM period_totals
 		WHERE tenant_id = $1 AND period_start = $2 ORDER BY revision DESC LIMIT 1`, key.TenantID, key.PeriodStart).
-		Scan(&total, &base, &in.CapacityAtClose, &lastLimits)
+		Scan(&total, &base, &in.CapacityAtClose, &lastLimits, &lastLate)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
@@ -225,6 +235,10 @@ func (cs CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.Clo
 			return s, fmt.Errorf("period_totals.limits: %w", err)
 		}
 		s.LastTotal, in.BaseAtClose, in.LimitsAtClose = &total, base, &l
+		// B-62: raw rows only ever leave usage_events when a partition is
+		// dropped, and the late window freezes the sum, so a smaller sum
+		// means the rows are gone: keep what the last revision included.
+		in.LateTokens = max(in.LateTokens, lastLate)
 	}
 	return s, nil
 }
@@ -246,11 +260,11 @@ func (CloseStore) SaveTotals(ctx context.Context, t domain.PeriodTotals) error {
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO period_totals (tenant_id, period_start, revision, period_end, kind, plan_code, is_trial,
 			tokens_total, tokens_platform, api_requests_total, base_token_quota, addon_capacity, addon_consumed, addon_settled_mid,
-			limits, entitlement_version, corrections_total, ingest_complete, close_run_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17, $18, $19)`,
+			limits, entitlement_version, corrections_total, ingest_complete, close_run_id, late_tokens, trial_profile)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17, $18, $19, $20, $21)`,
 		t.TenantID, t.Period.Start, t.Revision, t.Period.End, string(t.Period.Kind), plan, t.IsTrial,
 		t.TokensTotal, t.TokensPlatform, t.APIRequestsTotal, t.BaseTokenQuota, t.AddonCapacity, t.AddonConsumed, t.AddonSettledMid,
-		string(limits), t.EntitlementVersion, t.CorrectionsTotal, t.IngestComplete, t.RunID); err != nil {
+		string(limits), t.EntitlementVersion, t.CorrectionsTotal, t.IngestComplete, t.RunID, max(0, t.LateTokens), t.TrialProfile); err != nil {
 		return fmt.Errorf("insert period_totals: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE usage_corrections SET applied_revision = $3

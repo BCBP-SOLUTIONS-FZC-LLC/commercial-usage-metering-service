@@ -134,7 +134,7 @@ func (SyncStore) SaveEffectiveLimits(ctx context.Context, e domain.EffectiveLimi
 		plan = &e.PlanCode
 	}
 	_, err = tx.Exec(ctx, `UPDATE tenant_metering SET entitlement_version = $2, plan_code = $3, is_trial = $4,
-			trial_profile = $5, model_tier = $6, effective_limits = $7::jsonb, addon_balance = $8,
+			trial_profile = $5, last_trial_profile = coalesce($5, last_trial_profile), model_tier = $6, effective_limits = $7::jsonb, addon_balance = $8,
 			entitlements_read_at = now()
 		WHERE tenant_id = $1 AND entitlement_version <= $2`,
 		e.TenantID, e.Version, plan, e.TrialProfile != nil, e.TrialProfile, tier, string(limits), e.AddonBalance)

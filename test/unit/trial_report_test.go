@@ -190,3 +190,16 @@ func TestMaintenanceService(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), n)
 }
+
+// B-63: the conversion moment decides whether a period was trial.
+func TestPeriodIsTrial(t *testing.T) {
+	conv := oct.AddDate(0, 0, 14)
+	before := domain.Period{Start: oct, End: conv}
+	after := domain.Period{Start: conv, End: oct.AddDate(0, 1, 0)}
+	whole := domain.Period{Start: oct, End: oct.AddDate(0, 1, 0)}
+	assert.True(t, domain.PeriodIsTrial(before, &conv, false), "ends at the conversion")
+	assert.False(t, domain.PeriodIsTrial(after, &conv, true), "starts at the conversion")
+	assert.True(t, domain.PeriodIsTrial(whole, &conv, true), "straddles (no split): the current flag")
+	assert.False(t, domain.PeriodIsTrial(whole, &conv, false))
+	assert.True(t, domain.PeriodIsTrial(whole, nil, true), "no conversion: the current flag")
+}
