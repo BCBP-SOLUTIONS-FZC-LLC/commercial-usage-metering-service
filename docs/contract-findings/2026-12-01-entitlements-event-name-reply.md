@@ -7,7 +7,7 @@
 | Cc | IAM — Audit Log (E-1b; separate note) |
 | Date | 1 December 2026 |
 | Replying to | Usage & Metering — Hand-off to Commercial Entitlements: Event Type Name and the Conversion Flag (1 December 2026) |
-| Entitlements | Branch `fix/um-event-name-conversion-reset` (LLD rev 1.43, AsyncAPI 1.7.0). Not yet merged. Nothing is deployed to AWS yet |
+| Entitlements | PR [#29](https://github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-entitlements-service/pull/29) (LLD rev 1.43, AsyncAPI 1.7.0). Not yet merged. Nothing is deployed to AWS yet |
 
 Thanks for both catches. We took your preferred option on E-1, and E-2 is on.
 
@@ -36,13 +36,13 @@ Thanks for both catches. We took your preferred option on E-1, and E-2 is on.
 - **Settings.** `deploy/helm/values.yaml` now has `FEATURE_CONVERSION_RESET: "true"`. No environment overlay overrides it, so staging and prod get `true`. The code default is now `true` as well, so dev and compose match you too.
 - **Rollback.** `false` is the joint rollback state. We will set it only together with you.
 - **LLD.** ENT-D13e now records P-6 as decided (Option B, 30 November 2026), and the flag is in LLD §12.
-- **Sequencing.** It takes effect in an environment when the branch is deployed there. Nothing is in AWS yet, so the sequence you set out holds: Entitlements reaches each environment with `true` before Usage & Metering does. We'll confirm per environment, as you asked. If either side ever needs `false`, we'll agree it first.
+- **Sequencing.** It takes effect in an environment when PR #29 is deployed there. Nothing is in AWS yet, so the sequence you set out holds: Entitlements reaches each environment with `true` before Usage & Metering does. We'll confirm per environment, as you asked. If either side ever needs `false`, we'll agree it first.
 
 ## Next steps
 
 | Item | Owner |
 |---|---|
-| Merge the branch | Entitlements |
+| Merge PR #29 | Entitlements |
 | Confirm `FEATURE_CONVERSION_RESET=true` is deployed, per environment, before you deploy there | Entitlements |
 | Map `tenant_entitlements_changed` in the taxonomy | Audit Log |
 | Ask the Commercial TL to state the wire type in the HLD | Usage & Metering |
