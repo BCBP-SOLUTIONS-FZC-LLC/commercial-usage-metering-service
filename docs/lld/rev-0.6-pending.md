@@ -10,9 +10,9 @@ Each row names its source: the CHANGELOG entry, or a reply in `docs/contract-fin
 |---|---|---|---|
 | R-1 | §18.6 | Replace "Audit Log on `usage-audit-q` (all four types already filtered, HLD §9.1.1)" with "Audit Log on `usage-audit-q`, filtered to the three quota types (`EventType IN [TenantQuotaWarning, TenantQuotaExceeded, TenantQuotaRestored]`, Audit Log D-33)" | Audit Log reply, 1 Dec 2026 (`2026-12-01-audit-log-reply.md`) |
 | R-2 | §13.4 | Add to the `UsagePeriodClosed` gate: "Audit Log has set the `usage-audit-q` filter (D-33) in that environment and confirmed it" | Same |
+| R-3 | §7.2.5 or §18.6 | A new `usage-events` type that should be audited is handed off to Audit Log before it is published; they map it and widen the filter in the same release. A type that should not be audited needs nothing | Same |
 | R-4 | §5.4, §8.4, §8.5, §18.1.1, §18.8 | ENT-I1 `state` is Entitlements' code set: `active, trial, grace_period, suspended, offboarded, provisioning`; `read_only` is never emitted; `state` changes no limit. Rendering: `active`, `trial`, `provisioning`, `grace_period` render; `suspended` is frozen; `offboarded` is not rendered. Replaces B-6 | Entitlements reply, 1 Dec 2026 (`2026-12-01-entitlements-reply.md`), Entitlements LLD 1.42 |
 | R-5 | — (HLD) | **HLD v0.73 §5 still says `active \| read_only \| suspended`** (lines ~164, ~450, enum ~755), and the HLD wins over both LLDs. Needs an HLD revision from the Commercial TL. Until then this service also accepts `read_only` | Same |
-| R-3 | §7.2.5 or §18.6 | A new `usage-events` type that should be audited is handed off to Audit Log before it is published; they map it and widen the filter in the same release. A type that should not be audited needs nothing | Same |
 
 ## Found while building
 
