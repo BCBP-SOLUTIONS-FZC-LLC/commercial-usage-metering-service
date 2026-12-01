@@ -3,6 +3,10 @@
 #
 # Values combinations exercised:
 #   base | base+dev | base+staging | base+prod
+# Base (APP_ENV prod), staging and prod refuse to render without the account
+# values the deploy pipeline sets (IRSA role, Postgres CIDRs), so they render
+# with test/helm/testdata/values-pipeline.yaml on top. The alert rules are
+# checked with promtool when it is installed (CI installs it).
 #
 # kubeconform validates standard K8s resources (K8s 1.31.0 schemas).
 # CRD kinds (ServiceMonitor, PrometheusRule, HTTPRoute, SecurityPolicy,
@@ -19,14 +23,9 @@ K8S_VERSION="1.31.0"
 RELEASE_NAME="commercial-usage-metering"
 NAMESPACE="commercial"
 
-# Shared --set overrides applied to both helm lint and helm template.
-# existingSecret=ci-lint-skip: suppresses Secret resource generation so
-# chart validation does not fail on missing secretValues keys — mirrors
-# the production deployment model where existingSecret always points to
-# a pre-provisioned Secret.
+PIPELINE_VALUES="test/helm/testdata/values-pipeline.yaml"
 SHARED_SETS=(
   "--set" "image.tag=ci-check"
-  "--set" "existingSecret=ci-lint-skip"
 )
 
 # ── Install tools if absent ───────────────────────────────────────────────
@@ -48,7 +47,8 @@ echo "::endgroup::"
 
 # ── Step 1: helm lint ─────────────────────────────────────────────────────
 echo "::group::helm lint"
-helm lint "${CHART_DIR}" "${SHARED_SETS[@]}"
+helm lint --strict "${CHART_DIR}" "${SHARED_SETS[@]}" -f "${PIPELINE_VALUES}"
+helm lint --strict "${CHART_DIR}" "${SHARED_SETS[@]}" -f "${CHART_DIR}/values-dev.yaml"
 echo "::endgroup::"
 echo "  ✔  helm lint passed"
 
@@ -86,10 +86,25 @@ run_combo() {
   echo "::endgroup::"
 }
 
-run_combo "base"
+run_combo "base" -f "${PIPELINE_VALUES}"
 run_combo "base+dev"  -f "${CHART_DIR}/values-dev.yaml"
-run_combo "base+staging" -f "${CHART_DIR}/values-staging.yaml"
-run_combo "base+prod" -f "${CHART_DIR}/values-prod.yaml"
+run_combo "base+staging" -f "${CHART_DIR}/values-staging.yaml" -f "${PIPELINE_VALUES}"
+run_combo "base+prod" -f "${CHART_DIR}/values-prod.yaml" -f "${PIPELINE_VALUES}"
+
+# ── Step 3: promtool on the rendered alert rules (LLD §11.3) ──────────────
+if command -v promtool >/dev/null 2>&1; then
+  echo "::group::promtool check rules"
+  rules=$(mktemp)
+  helm template "${RELEASE_NAME}" "${CHART_DIR}" "${SHARED_SETS[@]}" -f "${PIPELINE_VALUES}" \
+      --set 'prometheusRule.gatewayTrafficExpr=sum(rate(gateway_requests_total[5m]))' \
+      -s templates/prometheusrule.yaml \
+    | python3 -c 'import sys,yaml; d=yaml.safe_load(sys.stdin); yaml.safe_dump({"groups": d["spec"]["groups"]}, sys.stdout)' > "${rules}"
+  promtool check rules "${rules}" || FAILED=1
+  rm -f "${rules}"
+  echo "::endgroup::"
+else
+  echo "  ⚠  promtool not installed: alert rules not checked"
+fi
 
 # ── Final result ──────────────────────────────────────────────────────────
 if [ "${FAILED}" -ne 0 ]; then
@@ -101,5 +116,6 @@ fi
 echo ""
 echo "  ✔  helm check passed: base | base+dev | base+staging | base+prod"
 echo "  ⚠  CRD schema coverage: ServiceMonitor, PrometheusRule, HTTPRoute,"
-echo "     SecurityPolicy, AuthorizationPolicy were SKIPPED (no org-wide"
+echo "     SecurityPolicy, AuthorizationPolicy, PeerAuthentication, ExternalSecret,"
+echo "     ScaledObject were SKIPPED (no org-wide"
 echo "     CRD schema catalog configured; -ignore-missing-schemas active)."

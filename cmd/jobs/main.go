@@ -91,6 +91,13 @@ func run(job string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// A Job pod is gone before Prometheus scrapes it: push what the run
+	// recorded (also after a failed run) to PUSHGATEWAY_URL (unset: dev).
+	defer func() {
+		if err := metrics.PushJob(context.WithoutCancel(ctx), os.Getenv("PUSHGATEWAY_URL"), job); err != nil {
+			log.Warn("metrics push failed", map[string]interface{}{"job": job, "error": err.Error()})
+		}
+	}()
 	openCtx, cancelOpen := context.WithTimeout(ctx, 15*time.Second)
 	pool, err := syspool.New(openCtx, postgres.StatementTimeout("PG_JOB_STATEMENT_TIMEOUT", 30*time.Second), log)
 	cancelOpen()

@@ -6,6 +6,7 @@ metadata:
   labels:
     {{- include "usage.labels" . | nindent 4 }}
     app.kubernetes.io/component: api
+    usage.commercial/metrics: "true"
 spec:
   type: ClusterIP
   selector:
@@ -19,3 +20,26 @@ spec:
       port: 9090
       targetPort: metrics
       protocol: TCP
+{{- range $c := list "ingest" "worker" }}
+---
+# Metrics only: ingest and the worker take no traffic, but the
+# ServiceMonitor scrapes through a Service (LLD §11.2).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "usage.name" $ }}-{{ $c }}-metrics
+  labels:
+    {{- include "usage.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $c }}
+    usage.commercial/metrics: "true"
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    {{- include "usage.selectorLabels" (dict "ctx" $ "component" $c) | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

@@ -31,6 +31,7 @@ import (
 	_ "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/docs/swagger"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit/pkg/auditoutbox"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
@@ -92,6 +93,17 @@ func main() {
 	// with the service identity labels.
 	_ = gincommon.ObservabilityMiddlewares(cfg)
 	metrics.Register()
+	// platform_outbox_pending_events, platform_queue_depth, platform_dlq_depth
+	// (UsageMeteringOutboxBacklog, UsageMeteringDLQNotEmpty): without
+	// InitMetrics every platform-events recording is a no-op.
+	evWarnings, err := events.InitMetrics(events.MetricsIdentityFromLabels(gincommon.MetricsConstLabels()), gincommon.MetricsRegisterer())
+	for _, w := range evWarnings {
+		log.Warn("platform-events metric disabled", map[string]interface{}{"metric": w.Metric, "error": w.Error()})
+	}
+	if err != nil {
+		log.Error("init platform-events metrics", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
 	pgWarnings, err := pgmetrics.InitWithIdentity(pgmetrics.IdentityFromLabels(gincommon.MetricsConstLabels()), gincommon.MetricsRegisterer())
 	for _, w := range pgWarnings {
 		log.Warn("platform-pgcommon metric disabled", map[string]interface{}{"metric": w.Metric, "error": w.Error()})

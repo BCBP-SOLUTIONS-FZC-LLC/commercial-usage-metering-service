@@ -79,6 +79,15 @@ func run() error {
 	}
 	_ = gincommon.ObservabilityMiddlewares(cfg)
 	metrics.Register()
+	// platform_queue_depth / platform_dlq_depth (UsageMeteringDLQNotEmpty):
+	// without InitMetrics every platform-events recording is a no-op.
+	evWarnings, err := events.InitMetrics(events.MetricsIdentityFromLabels(gincommon.MetricsConstLabels()), gincommon.MetricsRegisterer())
+	for _, w := range evWarnings {
+		log.Warn("platform-events metric disabled", map[string]interface{}{"metric": w.Metric, "error": w.Error()})
+	}
+	if err != nil {
+		return fmt.Errorf("init platform-events metrics: %w", err)
+	}
 	if _, err := pgmetrics.InitWithIdentity(pgmetrics.IdentityFromLabels(gincommon.MetricsConstLabels()), gincommon.MetricsRegisterer()); err != nil {
 		return fmt.Errorf("init pgcommon metrics: %w", err)
 	}

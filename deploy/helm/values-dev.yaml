@@ -1,6 +1,25 @@
+# Dev: no mesh (UM-OQ-3), so no PeerAuthentication or AuthorizationPolicy;
+# Entitlements is called with the interim x-service-token (D-4). One replica
+# of each process. Secrets from OpenBao path commercial/dev/usage-metering.
 mesh:
   inject: false
-api:
-  replicas: 1
 env:
   APP_ENV: dev
+api:
+  replicas: 1
+  autoscaling: { enabled: false }
+  pdb: { minAvailable: 0 }
+ingest:
+  replicas: 1
+  autoscaling: { enabled: false }
+  pdb: { minAvailable: 0 }
+worker:
+  replicas: 1
+  pdb: { minAvailable: 0 }
+externalSecret:
+  secretPath: commercial/dev/usage-metering
+  migrateSecretPath: commercial/dev/usage-metering-migrate
+  optionalKeys:
+    - ENTITLEMENTS_SERVICE_TOKEN
+gateway:
+  hostnames: [api.dev.bcbpsolutions.com]

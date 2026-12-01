@@ -15,6 +15,7 @@ import (
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/eventbus"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres/syspool"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/service"
 )
@@ -227,4 +228,30 @@ func TestMaintenance(t *testing.T) {
 	pruned, err := repo.Prune(ctx, 14*24*time.Hour)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), pruned)
+}
+
+// docs/runbooks/partition-missing.md step 3, run as written by the schema
+// owner: rows that fell into usage_events_default move into their month's new
+// partition. The parent's FORCE RLS would refuse an insert through it.
+func TestRunbook_PartitionMissingMove(t *testing.T) {
+	d := newDB(t)
+	ctx := context.Background()
+	tenant := newTenant()
+	at := time.Date(2030, 1, 15, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, exec(ctx, d.super, `INSERT INTO usage_events (month, call_id, tenant_id, period_start, payer, task_class,
+			model_profile, backend, tokens_in, tokens_out, occurred_at)
+		VALUES ('2030-01-01', $1, $2, $3, 'tenant', 'chat', 'p', 'b', 10, 5, $3)`, uuid.NewString(), tenant, at))
+	require.Equal(t, int64(1), queryInt(t, ctx, d.super, `SELECT count(*) FROM usage_events_default`))
+
+	migrate := openPool(t, syspool.Config(d.dsn["usage_migrate"], 30*time.Second, nil))
+	require.NoError(t, exec(ctx, migrate, `
+		SET LOCAL lock_timeout = '5s';
+		ALTER TABLE usage_events DETACH PARTITION usage_events_default;
+		SELECT usage_ensure_event_partitions('2030-01-01'::date, 1);
+		INSERT INTO usage_events_2030_01 SELECT * FROM usage_events_default WHERE month = '2030-01-01';
+		DELETE FROM usage_events_default WHERE month = '2030-01-01';
+		ALTER TABLE usage_events ATTACH PARTITION usage_events_default DEFAULT;`))
+	assert.Zero(t, queryInt(t, ctx, d.super, `SELECT count(*) FROM usage_events_default`))
+	assert.Equal(t, int64(1), queryInt(t, ctx, d.super, `SELECT count(*) FROM usage_events_2030_01`))
+	assert.Equal(t, int64(1), queryInt(t, ctx, d.system, `SELECT count(*) FROM usage_events WHERE month = '2030-01-01'`))
 }

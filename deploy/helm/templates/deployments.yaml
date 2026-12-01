@@ -1,0 +1,100 @@
+{{- include "usage.validate" . }}
+{{- /*
+The three long-running processes (LLD §3, §13.1): one image, told apart by
+app.kubernetes.io/component. Every pod: ServiceAccount and name label
+commercial-usage-metering, the Istio sidecar outside dev, and only its own
+secret keys.
+  api     cmd/server: tenant, internal and operator routes; outbox runner,
+          consumers, audit drainer, reconciliation runs.
+  ingest  cmd/ingest: the usage feed (gateway-usage-q).
+  worker  cmd/worker: limit sync and rendering, ceiling read-back, API
+          sampling, gauges; one active by advisory lock.
+*/ -}}
+{{- $procs := list
+  (dict "name" "api" "command" "/server" "v" .Values.api "keys" .Values.secretKeys.api "optional" .Values.optionalSecretKeys.api)
+  (dict "name" "ingest" "command" "/ingest" "v" .Values.ingest "keys" .Values.secretKeys.ingest "optional" .Values.optionalSecretKeys.ingest)
+  (dict "name" "worker" "command" "/worker" "v" .Values.worker "keys" .Values.secretKeys.worker "optional" .Values.optionalSecretKeys.worker) }}
+{{- range $p := $procs }}
+{{- $c := dict "ctx" $ "component" $p.name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "usage.name" $ }}-{{ $p.name }}
+  labels:
+    {{- include "usage.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $p.name }}
+spec:
+  {{- if not (and $p.v.autoscaling $p.v.autoscaling.enabled) }}
+  replicas: {{ $p.v.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0   # LLD §13.3
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "usage.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "usage.labels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $p.name }}
+      annotations:
+        {{- include "usage.istioAnnotations" $ | nindent 8 }}
+        prometheus.io/scrape: "false"   # the ServiceMonitor scrapes the metrics port
+    spec:
+      serviceAccountName: {{ include "usage.name" $ }}
+      # The app never calls the Kubernetes API. IRSA and Istio mount their
+      # own projected tokens.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $p.v.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "usage.podSecurityContext" $ | nindent 8 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "usage.selectorLabels" $c | nindent 14 }}
+      containers:
+        - name: {{ $p.name }}
+          image: {{ include "usage.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: [{{ $p.command | quote }}]
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          env:
+            {{- include "usage.env" (dict "ctx" $ "overrides" $p.v.env "keys" $p.keys "optional" $p.optional "secretName" (include "usage.secretName" $)) | nindent 12 }}
+          {{- with $p.v.preStopSleepSeconds }}
+          lifecycle:
+            # Endpoint removal reaches the gateway and the mesh before SIGTERM.
+            preStop:
+              sleep:
+                seconds: {{ . }}
+          {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml $p.v.resources | nindent 12 }}
+          securityContext:
+            {{- include "usage.containerSecurityContext" $ | nindent 12 }}
+{{- end }}

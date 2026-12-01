@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"path/filepath"
@@ -32,27 +33,39 @@ const (
 	serviceName = "commercial-usage-metering"
 )
 
-var sharedSets = []string{"--set", "image.tag=ci-check", "--set", "existingSecret=ci-lint-skip"}
+// pipelineValues stands in for what the deploy pipeline sets (IRSA role,
+// Postgres CIDRs). Base (APP_ENV prod), staging and prod refuse to render
+// without it; dev does not need it.
+func pipelineValues() string {
+	return filepath.Join(chartDir(), "..", "..", "test", "helm", "testdata", "values-pipeline.yaml")
+}
 
 func chartDir() string {
 	_, file, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(file), "..", "..", "deploy", "helm")
 }
 
-func render(t *testing.T, overlay string) []map[string]any {
-	t.Helper()
-	args := []string{"template", releaseName, chartDir(), "--namespace", namespace}
-	args = append(args, sharedSets...)
+// helmTemplate runs helm template for an overlay, with the pipeline values
+// unless pipeline is false, plus extra arguments.
+func helmTemplate(overlay string, pipeline bool, extra ...string) ([]byte, error) {
+	args := []string{"template", releaseName, chartDir(), "--namespace", namespace, "--set", "image.tag=ci-check"}
 	if overlay != "" {
 		args = append(args, "-f", filepath.Join(chartDir(), overlay))
 	}
-	out, err := exec.CommandContext(context.Background(), "helm", args...).Output()
+	if pipeline {
+		args = append(args, "-f", pipelineValues())
+	}
+	args = append(args, extra...)
+	return exec.CommandContext(context.Background(), "helm", args...).CombinedOutput()
+}
+
+// render renders an overlay as the pipeline would (pipeline values on top,
+// except for dev) plus extra arguments, and decodes every document.
+func render(t *testing.T, overlay string, extra ...string) []map[string]any {
+	t.Helper()
+	out, err := helmTemplate(overlay, overlay != "values-dev.yaml", extra...)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			t.Fatalf("helm template %s: %v\n%s", overlay, err, exitErr.Stderr)
-		}
-		t.Fatalf("helm template %s: %v", overlay, err)
+		t.Fatalf("helm template %s %v: %v\n%s", overlay, extra, err, out)
 	}
 	var docs []map[string]any
 	dec := yaml.NewDecoder(bytes.NewReader(out))
@@ -69,6 +82,49 @@ func render(t *testing.T, overlay string) []map[string]any {
 		}
 	}
 	return docs
+}
+
+// find returns the rendered document of a kind and name, or nil.
+func find(docs []map[string]any, kind, name string) map[string]any {
+	for _, d := range docs {
+		if d["kind"] == kind && dig(d, "metadata")["name"] == name {
+			return d
+		}
+	}
+	return nil
+}
+
+// ofKind returns every rendered document of a kind.
+func ofKind(docs []map[string]any, kind string) []map[string]any {
+	var out []map[string]any
+	for _, d := range docs {
+		if d["kind"] == kind {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// list returns m[key] as a slice of maps (nil when absent).
+func list(m map[string]any, key string) []map[string]any {
+	raw, _ := m[key].([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, r := range raw {
+		if mm, ok := r.(map[string]any); ok {
+			out = append(out, mm)
+		}
+	}
+	return out
+}
+
+// strs returns m[key] as a slice of strings.
+func strs(m map[string]any, key string) []string {
+	raw, _ := m[key].([]any)
+	out := make([]string, 0, len(raw))
+	for _, r := range raw {
+		out = append(out, fmt.Sprint(r))
+	}
+	return out
 }
 
 func dig(m map[string]any, path ...string) map[string]any {

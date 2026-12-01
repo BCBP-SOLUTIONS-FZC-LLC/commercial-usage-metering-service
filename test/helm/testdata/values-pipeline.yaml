@@ -1,0 +1,10 @@
+# What the deploy pipeline supplies per environment (release.yml, from the
+# GitHub environment's variables): the IRSA role and the Postgres CIDRs. Base
+# (APP_ENV prod), staging and prod refuse to render without them, so CI and
+# test/helm render with this file on top. Placeholder account 123456789012.
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/commercial-usage-metering
+networkPolicy:
+  postgresCIDRs:
+    - 10.20.0.0/24

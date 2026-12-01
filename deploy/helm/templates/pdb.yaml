@@ -1,0 +1,17 @@
+{{- /* LLD §13.1: minAvailable 1 on each long-running process. */ -}}
+{{- range $c := list "api" "ingest" "worker" }}
+{{- $v := index $.Values $c }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "usage.name" $ }}-{{ $c }}
+  labels:
+    {{- include "usage.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $c }}
+spec:
+  minAvailable: {{ $v.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "usage.selectorLabels" (dict "ctx" $ "component" $c) | nindent 6 }}
+{{- end }}

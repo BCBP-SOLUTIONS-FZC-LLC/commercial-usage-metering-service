@@ -1,0 +1,26 @@
+{{- $ia := .Values.ingest.autoscaling }}
+{{- if and $ia.enabled (eq $ia.mode "keda") }}
+# LLD §13.1: KEDA aws-sqs-queue scaler on gateway-usage-q where the platform
+# runs KEDA. KEDA creates and owns the HPA.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "usage.name" . }}-ingest
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  scaleTargetRef:
+    name: {{ include "usage.name" . }}-ingest
+  minReplicaCount: {{ $ia.minReplicas }}
+  maxReplicaCount: {{ $ia.maxReplicas }}
+  triggers:
+    - type: aws-sqs-queue
+      metadata:
+        queueURL: {{ required "ingest.autoscaling.keda.queueURL is required with mode keda" $ia.keda.queueURL | quote }}
+        queueLength: {{ $ia.keda.queueLength | quote }}
+        awsRegion: {{ $ia.keda.awsRegion | quote }}
+        identityOwner: {{ $ia.keda.identityOwner | quote }}
+{{- else if and $ia.enabled (ne $ia.mode "prometheusAdapter") }}
+{{- fail (printf "ingest.autoscaling.mode must be prometheusAdapter or keda; got %q" $ia.mode) }}
+{{- end }}

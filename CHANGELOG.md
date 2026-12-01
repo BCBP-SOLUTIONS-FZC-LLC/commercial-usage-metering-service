@@ -6,6 +6,43 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ## [Unreleased]
 
+### Added — P8 deploy and observability
+
+- **Full Helm chart** (LLD §13):
+  - **Workloads:** `api`, `ingest` and `worker` Deployments from one template, with `maxUnavailable: 0`, zone spread and §13.2 resources. Seven CronJobs (UTC, `Forbid`, `backoffLimit: 0`) and the `migrate` hook. Every pod runs as ServiceAccount `commercial-usage-metering` with the fixed name label, told apart by `component` (`api`, `ingest`, `worker`, `jobs`, `migrate`).
+  - **Scaling:** api HPA 2–4 on CPU. ingest HPA 2–6 on `ingest_lag_seconds` through prometheus-adapter, or a KEDA ScaledObject (`ingest.autoscaling.mode`, B-65). PDBs `minAvailable: 1`.
+  - **Istio:** native sidecars on every pod but the migrate hook, so CronJob pods exit (B-64). PeerAuthentication STRICT; the metrics port alone is PERMISSIVE for a plaintext scrape.
+  - `kubeVersion` is now `>=1.30.0-0`.
+- **Secrets** (§10.5, B-66): two ExternalSecrets from OpenBao. Each process reads only its own keys (the dev-only Entitlements token only where Entitlements is called); `DATABASE_MIGRATE_URL` is in the migrate hook's own Secret.
+- **Policies** (§10.2, B-67):
+  - The AuthorizationPolicy admits exactly the table: the gateway on `/api/v1/tenants/*` and `/api/v1/operator/*`; Entitlements on `/api/v1/internal/*`; Billing on `GET /api/v1/internal/tenants/{*}/usage`; metrics and probes. ingest and the worker take metrics and probes only.
+  - One NetworkPolicy per workload with least-privilege egress. Only the api reaches an IAM service (Audit Log, USG-INV-11).
+- **Gateway:** HTTPRoutes for UM-T1 and UM-O1 to UM-O7 (anchored path and method per route). SecurityPolicies: CORS on the tenant route, and the `platform` JWT provider on the operator route once configured.
+- **Render guards:** staging and prod fail to render when any of these holds:
+  - the mesh, a policy or the NetworkPolicy is off;
+  - the IRSA role is missing or uses the placeholder account;
+  - `networkPolicy.postgresCIDRs` is empty;
+  - the production finance bucket is set outside prod.
+- **Observability** (§11, B-68):
+  - ServiceMonitor for the three processes.
+  - PrometheusRule with every §11.3 alert, scoped to `service="commercial-usage-metering"`, each with its runbook (a test requires one per alert). `UsageMeteringFeedSilent` waits for the AI team's Gateway metric (`prometheusRule.gatewayTrafficExpr`).
+  - New worker gauges `addon_settlements_failed` and `addon_settlement_pending_max_age_seconds`.
+  - CronJobs push their metrics to `PUSHGATEWAY_URL` at the end of each run.
+  - `docs/observability/metric-registry.md` is generated (`make metrics-registry`) and checked in CI.
+- **Runbooks** (§20, B-69): `docs/runbooks/`, one per alert, with the on-call escalation table. Adds `partition-missing`.
+- **IRSA:** `deploy/iam/policy.json` and README (SNS, SQS, DLQs, Glue, S3 `GetObject` on the reconciliation bucket).
+- **CI and release:**
+  - `helm-check` renders all four overlays with `test/helm/testdata/values-pipeline.yaml` and runs promtool on the rules; CI installs promtool.
+  - `make helm-access-check` adds the CD-19 access matrix and chart contract tests.
+  - The release deploys with the account values from environment variables instead of `existingSecret`, and waits on all three rollouts.
+- **Fixed:** the metric-naming lint matched `ServiceName:` in a test file.
+- **Fixed:** the api and ingest now initialise platform-events' metrics (`events.InitMetrics`); without it `platform_dlq_depth` and `platform_outbox_pending_events` were never recorded. The api samples queue depth (`SQS_QUEUE_DEPTH_INTERVAL=60s`).
+- **Before the first deployment:**
+  - the go-live gates (LLD §13.4);
+  - D-H2 and the gateway proxy identity (Platform edge);
+  - the OpenBao paths `commercial/<env>/usage-metering` and `…-migrate`;
+  - **still not built** (promised for P8 in the P3 entry): Glue registration of the `usage-events` schemas in CI and the `gateway-usage-q` subscription with raw delivery (`deploy/messaging`). Both are needed before a staging deploy; tracked as B-70.
+
 ### Added — P7 reconciliation, trial-usage report, partitions, pruning
 
 - **UM-O2** `POST /api/v1/operator/usage/reconciliation-runs` and **UM-O3** `GET …/reconciliation-runs/:run_id` (§8.11), sysPool, nil-UUID operator routes.

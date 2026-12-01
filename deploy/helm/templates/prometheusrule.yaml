@@ -1,8 +1,11 @@
 {{- /*
-Alerts (LLD §11.3). P4 adds the token-ceiling read-back alerts (§8.4.1);
-the rest of §11.3 arrives with the full chart (P8).
+Alerts (LLD §11.3). Every series carries the const label
+service="commercial-usage-metering"; the CronJobs' series come through the
+Pushgateway with the same label. CommercialPurchaseNotActive is Billing's
+composed rule (Billing §11.5) and is not repeated here.
 */ -}}
 {{- if .Values.prometheusRule.enabled }}
+{{- $s := printf "service=%q" (include "usage.name" .) }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -14,50 +17,160 @@ metadata:
     {{- end }}
 spec:
   groups:
+    - name: commercial_usage_metering_limits
+      rules:
+        # HLD §3.4: limit change acknowledged at both enforcement points in 60 s p99.
+        - alert: UsageMeteringLimitPropagationSlow
+          expr: |
+            histogram_quantile(0.99, sum by (le, target) (rate(commercial_usage_metering_limit_render_latency_seconds_bucket{ {{- $s -}} }[15m]))) > 60
+          labels: { severity: critical, sev: SEV-2, team: commercial }
+          annotations:
+            summary: Limit propagation p99 above 60 s on {{ "{{ $labels.target }}" }}
+            description: Rendered limits take longer than 60 s to be acknowledged. Runbook docs/runbooks/limit-drift.md.
+        - alert: UsageMeteringLimitVersionDrift
+          expr: max by (target) (commercial_usage_metering_limit_version_drift{ {{- $s -}} }) > 0
+          for: 5m
+          labels: { severity: critical, sev: SEV-2, team: commercial }
+          annotations:
+            summary: Enforcement point {{ "{{ $labels.target }}" }} lags the desired limits
+            description: The acknowledged limit version trails the desired one by {{ "{{ $value }}" }}. Runbook docs/runbooks/limit-drift.md.
+        # Five failed (or timed-out) applies on a target and none acknowledged.
+        - alert: UsageMeteringLimitRenderFailing
+          expr: |
+            sum by (target) (increase(commercial_usage_metering_render_applies_total{ {{- $s -}},outcome=~"failed|timeout"}[30m])) >= 5
+              unless on (target)
+            sum by (target) (increase(commercial_usage_metering_render_applies_total{ {{- $s -}},outcome="acknowledged"}[30m])) > 0
+          labels: { severity: critical, sev: SEV-2, team: commercial }
+          annotations:
+            summary: Limit renders to {{ "{{ $labels.target }}" }} keep failing
+            description: At least five applies failed and none was acknowledged in 30 minutes. Runbook docs/runbooks/limit-drift.md.
     - name: commercial_usage_metering_token_ceiling
       rules:
         # §8.4.1 step 4: a difference shorter than CEILING_MISMATCH_GRACE is
         # propagation. lower: the tenant is under-served (Entitlements on-call).
         - alert: UsageMeteringTokenCeilingMismatch
-          expr: max(commercial_usage_metering_ceiling_mismatch{kind="lower"}) > 0
+          expr: max(commercial_usage_metering_ceiling_mismatch{ {{- $s -}},kind="lower"}) > 0
           for: {{ .Values.prometheusRule.ceilingMismatchGrace }}
-          labels:
-            severity: critical
-            sev: SEV-2
-            team: commercial-entitlements
+          labels: { severity: critical, sev: SEV-2, team: commercial-entitlements }
           annotations:
             summary: Gateway token ceiling below the expected V + Sc
             description: >-
               {{ "{{ $value }}" }} tenants have a published token ceiling lower than Entitlements'
               effective limit plus covered add-on tokens. Entitlements repairs it (recompute or
-              snapshot rebuild); this service never writes the ceiling. Runbook: LLD §20.2.
+              snapshot rebuild); this service never writes the ceiling. Runbook docs/runbooks/limit-drift.md.
         - alert: UsageMeteringTokenCeilingMismatch
-          expr: max(commercial_usage_metering_ceiling_mismatch{kind="higher"}) > 0
+          expr: max(commercial_usage_metering_ceiling_mismatch{ {{- $s -}},kind="higher"}) > 0
           for: {{ .Values.prometheusRule.ceilingMismatchGrace }}
-          labels:
-            severity: warning
-            sev: SEV-3
-            team: commercial-entitlements
+          labels: { severity: warning, sev: SEV-3, team: commercial-entitlements }
           annotations:
             summary: Gateway token ceiling above the expected V + Sc
             description: >-
               {{ "{{ $value }}" }} tenants have a published token ceiling higher than expected:
-              they are over-served. Runbook: LLD §20.2.
+              they are over-served. Runbook docs/runbooks/limit-drift.md.
         # §8.4.1 step 5, §18.2.1 (UM-OQ-1 threshold): a missing ceiling is
         # refused fail-closed by the Rate Limit Service.
         - alert: UsageMeteringTokenCeilingMissing
           expr: |
-            max(commercial_usage_metering_ceiling_missing_max_age_seconds) > 300
+            max(commercial_usage_metering_ceiling_missing_max_age_seconds{ {{- $s -}} }) > 300
               or
-            max(commercial_usage_metering_ceiling_mismatch{kind="missing"}) > 10
-          labels:
-            severity: critical
-            sev: SEV-2
-            team: commercial-entitlements
+            max(commercial_usage_metering_ceiling_mismatch{ {{- $s -}},kind="missing"}) > 10
+          labels: { severity: critical, sev: SEV-2, team: commercial-entitlements }
           annotations:
             summary: Gateway token ceiling missing; tenants are refused
             description: >-
               A token ceiling key has been missing for more than 5 minutes, or more than 10
               tenants have none. The Rate Limit Service refuses their calls (ENTITLEMENT_UNAVAILABLE).
-              Page Entitlements and the AI team. Runbook: LLD §20.2.
+              Page Entitlements and the AI team. Runbook docs/runbooks/limit-drift.md.
+    - name: commercial_usage_metering_ingest
+      rules:
+        - alert: UsageMeteringIngestLag
+          expr: max(commercial_usage_metering_ingest_lag_seconds{ {{- $s -}} }) > 300
+          for: 10m
+          labels: { severity: critical, sev: SEV-2, team: commercial }
+          annotations:
+            summary: Usage ingest is more than 5 minutes behind
+            description: The oldest unprocessed usage message is {{ "{{ $value | humanizeDuration }}" }} old. Runbook docs/runbooks/feed-silent-or-ingest-lag.md.
+        {{- with .Values.prometheusRule.gatewayTrafficExpr }}
+        - alert: UsageMeteringFeedSilent
+          expr: |
+            (sum(increase(commercial_usage_metering_ingest_records_total{ {{- $s -}},source="gateway"}[15m])) or vector(0)) == 0
+              and on ()
+            ({{ . }}) > 0
+          labels: { severity: critical, sev: SEV-2, team: ai-platform }
+          annotations:
+            summary: No usage records for 15 minutes while the Gateway serves traffic
+            description: The AI team's collector or forwarder has stopped; records are buffered on their side. Runbook docs/runbooks/feed-silent-or-ingest-lag.md.
+        {{- end }}
+        # USG-INV-10: a record carried prompt or answer content.
+        - alert: UsageMeteringContentInFeed
+          expr: sum(increase(commercial_usage_metering_ingest_rejected_total{ {{- $s -}},reason="content"}[10m])) > 0
+          labels: { severity: critical, sev: SEV-2, team: security }
+          annotations:
+            summary: Usage feed records carried content fields
+            description: Records with prompt or answer fields were rejected to the DLQ and never stored. Security and the AI team investigate the forwarder. Runbook docs/runbooks/feed-silent-or-ingest-lag.md.
+        - alert: UsageMeteringPartitionMissing
+          expr: max(commercial_usage_metering_partition_default_rows{ {{- $s -}} }) > 0
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: Usage records fell into usage_events_default
+            description: A month has no usage_events partition (UE-3). Run partition-maintenance; move the rows before the month's partition can be created. Runbook docs/runbooks/partition-missing.md.
+    - name: commercial_usage_metering_close
+      rules:
+        - alert: UsageMeteringPeriodOverdue
+          expr: max(commercial_usage_metering_periods_overdue{ {{- $s -}} }) > 0
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: Periods not closed 65 minutes after their end
+            description: '{{ "{{ $value }}" }} periods are overdue (PERIOD_OVERDUE_AFTER). Runbook docs/runbooks/period-overdue.md.'
+        - alert: UsageMeteringRestoreHeld
+          expr: max by (resource) (commercial_usage_metering_restores_held{ {{- $s -}} }) > 0
+          for: 10m
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: Quota restores held for {{ "{{ $labels.resource }}" }}
+            description: Restores wait for a limit acknowledgement or the ceiling read-back. Runbook docs/runbooks/limit-drift.md.
+        - alert: UsageMeteringAddonSettlementFailed
+          expr: |
+            max(commercial_usage_metering_addon_settlements_failed{ {{- $s -}} }) > 0
+              or
+            max(commercial_usage_metering_addon_settlement_pending_max_age_seconds{ {{- $s -}} }) > 1800
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: An add-on settlement failed or has been pending over 30 minutes
+            description: Runbook docs/runbooks/addon-settlement-failed.md.
+        # A defect in this service's Entitlements client: wrong path, method or body.
+        - alert: UsageMeteringEntitlementsClientError
+          # The CronJobs (most ENT-I3 calls) push a fresh counter per run, so
+          # increase() misses their errors: their pushed value counts directly,
+          # until the job's next clean run replaces it (B-68).
+          expr: |
+            sum(increase(commercial_usage_metering_entitlements_requests_total{ {{- $s -}},outcome="client_error",job!="commercial-usage-metering-jobs"}[15m])) > 0
+              or
+            max(commercial_usage_metering_entitlements_requests_total{ {{- $s -}},outcome="client_error",job="commercial-usage-metering-jobs"}) > 0
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: Entitlements answered 4xx client errors
+            description: ENT-I1 or ENT-I3 calls were rejected as client errors (not 404 NOT_FOUND). Check the request against Entitlements' contract. Runbook docs/runbooks/README.md.
+        # The last completed run per provider (an api gauge, B-58).
+        - alert: UsageMeteringReconciliationDelta
+          expr: max by (provider) (commercial_usage_metering_reconciliation_over_threshold_findings{ {{- $s -}} }) > 0
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: Reconciliation found over-threshold differences ({{ "{{ $labels.provider }}" }})
+            description: The last run has {{ "{{ $value }}" }} findings over FN-1 (2 % or 1,000,000 tokens). Open it with UM-O3. Runbook docs/runbooks/reconciliation-delta.md.
+    - name: commercial_usage_metering_platform
+      rules:
+        - alert: UsageMeteringDLQNotEmpty
+          expr: max by (queue) (platform_dlq_depth{ {{- $s -}} }) > 0
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: Messages in the DLQ of {{ "{{ $labels.queue }}" }}
+            description: Inspect the DLQ (schema change, content fields, poison message) before redriving. Runbook docs/runbooks/feed-silent-or-ingest-lag.md.
+        - alert: UsageMeteringOutboxBacklog
+          expr: max(platform_outbox_pending_events{ {{- $s -}} }) > 1000
+          for: 10m
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: More than 1,000 outbox events pending
+            description: The api's outbox runner is not publishing (SNS, Glue or the database). Runbook docs/runbooks/README.md.
 {{- end }}

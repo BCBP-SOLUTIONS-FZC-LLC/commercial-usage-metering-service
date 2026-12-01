@@ -1,0 +1,56 @@
+{{- /*
+CronJobs (LLD §13.1): cmd/jobs --job=<name> runs once and exits non-zero when
+any tenant failed. UTC, never overlapping (Forbid). backoffLimit 0: a failed
+close is picked up by the next period-close-catchup, not by a Job retry.
+Pods carry component=jobs (never selected by a Service, PDB or the api's
+policies) and the service's name label and ServiceAccount, which Entitlements
+(ENT-I3) and Audit Log admit. The native Istio sidecar exits with the job.
+Metrics are pushed to the Pushgateway at the end of the run.
+*/ -}}
+{{- range $name, $j := .Values.cronjobs.jobs }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "usage.name" $ }}-{{ $name }}
+  labels:
+    {{- include "usage.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: jobs
+    usage.commercial/job: {{ $name }}
+spec:
+  schedule: {{ $j.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: {{ $.Values.cronjobs.concurrencyPolicy }}
+  startingDeadlineSeconds: {{ $.Values.cronjobs.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $.Values.cronjobs.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $.Values.cronjobs.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $j.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "usage.labels" $ | nindent 12 }}
+            app.kubernetes.io/component: jobs
+            usage.commercial/job: {{ $name }}
+          annotations:
+            {{- include "usage.istioAnnotations" $ | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "usage.name" $ }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "usage.podSecurityContext" $ | nindent 12 }}
+          containers:
+            - name: job
+              image: {{ include "usage.image" $ }}
+              imagePullPolicy: {{ $.Values.image.pullPolicy }}
+              command: ["/jobs", "--job={{ $name }}"]
+              env:
+                {{- include "usage.env" (dict "ctx" $ "overrides" $.Values.cronjobs.env "keys" $.Values.secretKeys.jobs "optional" $.Values.optionalSecretKeys.jobs "secretName" (include "usage.secretName" $)) | nindent 16 }}
+              resources:
+                {{- toYaml $.Values.cronjobs.resources | nindent 16 }}
+              securityContext:
+                {{- include "usage.containerSecurityContext" $ | nindent 16 }}
+{{- end }}

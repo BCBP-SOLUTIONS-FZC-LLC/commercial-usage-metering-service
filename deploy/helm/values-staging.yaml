@@ -1,2 +1,14 @@
+# Staging. Account-specific values are not kept here: the deploy pipeline
+# sets the IRSA role (serviceAccount.annotations) and
+# networkPolicy.postgresCIDRs from the GitHub environment's variables, and
+# the chart refuses to render staging without them. Queue URLs and the topic
+# ARN come from OpenBao with the credentials.
 env:
   APP_ENV: staging
+  # An anonymised copy, never the production finance bucket (FN-C, B-55).
+  RECON_SOURCE_BUCKET: ""
+externalSecret:
+  secretPath: commercial/staging/usage-metering
+  migrateSecretPath: commercial/staging/usage-metering-migrate
+gateway:
+  hostnames: [api.staging.bcbpsolutions.com]

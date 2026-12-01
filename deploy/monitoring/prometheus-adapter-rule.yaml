@@ -1,0 +1,28 @@
+# prometheus-adapter external metric for the ingest HPA
+# (ingest.autoscaling.mode: prometheusAdapter, LLD §13.1).
+#
+# commercial_usage_metering_ingest_lag_seconds is each ingest pod's age of the
+# oldest message in its last batch; the rule takes max() across pods and the
+# HPA targets it as an external Value (30 s by default).
+#
+# PREREQUISITE: prometheus-adapter installed in the cluster. Merge the rule
+# into its configuration (externalRules), then verify:
+#   kubectl get --raw "/apis/external.metrics.k8s.io/v1beta1/namespaces/commercial/commercial_usage_metering_ingest_lag_seconds"
+#
+# With KEDA (ingest.autoscaling.mode: keda) this rule is not needed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-adapter-external-metrics-commercial-usage-metering
+  namespace: monitoring
+data:
+  config.yaml: |
+    externalRules:
+      - seriesQuery: 'commercial_usage_metering_ingest_lag_seconds{service="commercial-usage-metering"}'
+        resources:
+          overrides:
+            namespace: {resource: "namespace"}
+        name:
+          as: "commercial_usage_metering_ingest_lag_seconds"
+        metricsQuery: |
+          max(commercial_usage_metering_ingest_lag_seconds{<<.LabelMatchers>>}) by (service)

@@ -1,0 +1,59 @@
+{{- /* LLD §13.1: api 2–4 on CPU 70 %; ingest 2–6 on its backlog. */ -}}
+{{- if .Values.api.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "usage.name" . }}-api
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "usage.name" . }}-api
+  minReplicas: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- $ia := .Values.ingest.autoscaling }}
+{{- if and $ia.enabled (eq $ia.mode "prometheusAdapter") }}
+---
+# Ingest on its lag (age of the oldest message in each pod's last batch; the
+# adapter takes max() across pods): prometheus-adapter external metric
+# (deploy/monitoring/prometheus-adapter-rule.yaml).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "usage.name" . }}-ingest
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "usage.name" . }}-ingest
+  minReplicas: {{ $ia.minReplicas }}
+  maxReplicas: {{ $ia.maxReplicas }}
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: commercial_usage_metering_ingest_lag_seconds
+          selector:
+            matchLabels:
+              service: {{ include "usage.name" . }}
+        target:
+          type: Value
+          value: {{ $ia.targetLagSeconds | quote }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+{{- end }}

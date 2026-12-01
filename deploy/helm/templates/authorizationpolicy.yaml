@@ -1,0 +1,97 @@
+{{- /*
+LLD §10.2: the Istio AuthorizationPolicy mirrors the network table. An ALLOW
+policy denies everything it does not match. test/helm/access_matrix_test.go
+fails on any principal, path or method beyond this matrix (CD-19).
+  gateway        /api/v1/tenants/*, /api/v1/operator/*
+  Entitlements   /api/v1/internal/*   (UM-I2 from addon-expiry, UM-I1)
+  Billing        GET /api/v1/internal/tenants/{*}/usage   (UM-I1)
+  Prometheus     GET on the metrics port
+  probes         GET /livez, /readyz
+The app narrows further: SETTLEMENT_CALLER_PRINCIPAL (UM-I2),
+INTERNAL_READ_PRINCIPALS (UM-I1), platform_operator on operator routes.
+ingest and the worker take nothing but metrics and probes.
+*/ -}}
+{{- if and .Values.mesh.inject .Values.istio.authorizationPolicy.enabled }}
+{{- if not (has (toString .Values.metrics.scrapeMode) (list "plaintext" "mesh")) }}
+{{- fail (printf "metrics.scrapeMode must be plaintext or mesh; got %q" (toString .Values.metrics.scrapeMode)) }}
+{{- end }}
+{{- $i := .Values.istio }}
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ include "usage.name" . }}-api
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    matchLabels:
+      {{- include "usage.selectorLabels" (dict "ctx" . "component" "api") | nindent 6 }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: [{{ $i.gatewayPrincipal | quote }}]
+      to:
+        - operation:
+            paths: ["/api/v1/tenants/*", "/api/v1/operator/*"]
+    - from:
+        - source:
+            principals: [{{ $i.entitlementsPrincipal | quote }}]
+      to:
+        - operation:
+            paths: ["/api/v1/internal/*"]
+    - from:
+        - source:
+            principals: [{{ $i.billingPrincipal | quote }}]
+      to:
+        - operation:
+            methods: [GET]
+            # Istio path template ({*} = one segment; Istio >= 1.22): UM-I1 only.
+            paths: ["/api/v1/internal/tenants/{*}/usage"]
+    {{- include "usage.authz.metricsAndProbes" . | nindent 4 }}
+{{- range $c := list "ingest" "worker" }}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ include "usage.name" $ }}-{{ $c }}
+  labels:
+    {{- include "usage.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $c }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "usage.selectorLabels" (dict "ctx" $ "component" $c) | nindent 6 }}
+  action: ALLOW
+  rules:
+    {{- include "usage.authz.metricsAndProbes" $ | nindent 4 }}
+{{- end }}
+{{- end }}
+
+{{- define "usage.authz.metricsAndProbes" -}}
+{{- if eq .Values.metrics.scrapeMode "mesh" }}
+# Prometheus in the mesh: its namespace.
+- from:
+    - source:
+        namespaces: [{{ .Values.networkPolicy.monitoringNamespace | quote }}]
+  to:
+    - operation:
+        methods: [GET]
+        ports: ["9090"]
+{{- else }}
+# Prometheus outside the mesh (plaintext, PERMISSIVE port): no peer identity;
+# the NetworkPolicy limits the port to the monitoring namespace.
+- to:
+    - operation:
+        methods: [GET]
+        ports: ["9090"]
+{{- end }}
+# Kubelet probes. Istio normally rewrites them to pilot-agent (15020), which
+# calls the app over localhost; this rule keeps them working where the
+# rewrite is off. /livez and /readyz expose no data (B-67).
+- to:
+    - operation:
+        methods: [GET]
+        paths: [/livez, /readyz]
+{{- end }}

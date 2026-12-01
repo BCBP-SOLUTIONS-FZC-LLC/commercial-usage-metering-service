@@ -1,0 +1,53 @@
+{{- if .Values.gateway.enabled }}
+{{- $g := .Values.gateway }}
+{{- $name := include "usage.name" . }}
+# Tenant route: merged with the gateway-level SecurityPolicy, so its JWT
+# validation and ext_authz (AuthZ Enrichment identity headers) stay in force;
+# adds CORS for the tenant app.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: {{ $name }}-tenant
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $name }}-tenant
+  mergeType: StrategicMerge
+  {{- with $g.tenant.corsOrigins }}
+  cors:
+    allowOrigins:
+      {{- range . }}
+      - type: Exact
+        value: {{ . | quote }}
+      {{- end }}
+    allowMethods: [GET, OPTIONS]
+    allowHeaders: [Authorization, Content-Type]
+    maxAge: "86400"
+  {{- end }}
+---
+# Operator routes: merged with the gateway policy; the platform-realm JWT
+# provider (UM-b, OP-G2) is added once its issuer is configured.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: {{ $name }}-operator
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $name }}-operator
+  mergeType: StrategicMerge
+  {{- if and $g.operator.jwt.issuer $g.operator.jwt.jwksURI }}
+  jwt:
+    providers:
+      - name: {{ $g.operator.jwt.provider }}
+        issuer: {{ $g.operator.jwt.issuer | quote }}
+        remoteJWKS:
+          uri: {{ $g.operator.jwt.jwksURI | quote }}
+  {{- end }}
+{{- end }}

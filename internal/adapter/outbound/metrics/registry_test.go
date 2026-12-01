@@ -106,6 +106,8 @@ func TestCloseObserver(t *testing.T) {
 	assert.Equal(t, 400_000.0, testutil.ToFloat64(AddonTokensReportedTotal.WithLabelValues("period_close")))
 	assert.Equal(t, 1.0, testutil.ToFloat64(AddonSettlementsTotal.WithLabelValues("period_close", "retry")))
 	assert.Equal(t, 3.0, testutil.ToFloat64(LateRecordsTotal.WithLabelValues("true")))
-	Sync{}.Gauges(port.SyncGauges{PeriodsOverdue: 2})
+	Sync{}.Gauges(port.SyncGauges{PeriodsOverdue: 2, SettlementsFailed: 1, SettlementPendingMaxAge: 31 * time.Minute})
 	assert.Equal(t, 2.0, testutil.ToFloat64(PeriodsOverdue))
+	assert.Equal(t, 1.0, testutil.ToFloat64(AddonSettlementsFailed))
+	assert.Equal(t, 1860.0, testutil.ToFloat64(AddonSettlementPendingMaxAgeSeconds))
 }

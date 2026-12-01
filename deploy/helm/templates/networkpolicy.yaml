@@ -1,0 +1,176 @@
+{{- /*
+LLD §10.2: default deny per workload; admit only what each process needs.
+No egress to IAM services except Audit Log, and that from the api alone,
+whose drainer delivers AL-5 (USG-INV-11). Kubelet probes are not subject to
+NetworkPolicy.
+*/ -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- $name := include "usage.name" . }}
+# api: tenant and operator routes from the gateway; UM-I2 and UM-I1 from
+# Entitlements' API and reconciler pods; UM-I1 from Billing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-api
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "usage.selectorLabels" (dict "ctx" . "component" "api") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Envoy Gateway: /api/v1/tenants/*, /api/v1/operator/* (paths in the
+    # AuthorizationPolicy).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.gatewayNamespace }}
+      ports:
+        - { port: 8080, protocol: TCP }
+    # Entitlements: API (UM-I1) and reconciler (addon-expiry, UM-I2) pods.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.entitlementsNamespace }}
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  {{- toYaml $np.entitlementsPodNames | nindent 18 }}
+      ports:
+        - { port: 8080, protocol: TCP }
+    # Billing: UM-I1.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.billingNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $np.billingPodName }}
+      ports:
+        - { port: 8080, protocol: TCP }
+    {{- include "usage.np.metricsIngress" . | nindent 4 }}
+  egress:
+    {{- include "usage.np.dns" . | nindent 4 }}
+    {{- include "usage.np.istiod" . | nindent 4 }}
+    {{- include "usage.np.postgres" . | nindent 4 }}
+    {{- include "usage.np.entitlements" . | nindent 4 }}
+    # Audit Log: the drainer delivers AL-5 (§10.6).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.auditLogNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $np.auditLogPodName }}
+      ports:
+        - { port: 8080, protocol: TCP }
+    {{- include "usage.np.aws" . | nindent 4 }}
+    {{- include "usage.np.observability" . | nindent 4 }}
+---
+# ingest: no traffic in but metrics; out to Postgres and SQS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingest
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "usage.selectorLabels" (dict "ctx" . "component" "ingest") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "usage.np.metricsIngress" . | nindent 4 }}
+  egress:
+    {{- include "usage.np.dns" . | nindent 4 }}
+    {{- include "usage.np.istiod" . | nindent 4 }}
+    {{- include "usage.np.postgres" . | nindent 4 }}
+    {{- include "usage.np.aws" . | nindent 4 }}
+    {{- include "usage.np.observability" . | nindent 4 }}
+---
+# worker: no traffic in but metrics; out to Postgres, Entitlements (ENT-I1),
+# the rate-limit Valkey (read-only) and the configuration APIs (§18.2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-worker
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "usage.selectorLabels" (dict "ctx" . "component" "worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "usage.np.metricsIngress" . | nindent 4 }}
+  egress:
+    {{- include "usage.np.dns" . | nindent 4 }}
+    {{- include "usage.np.istiod" . | nindent 4 }}
+    {{- include "usage.np.postgres" . | nindent 4 }}
+    {{- include "usage.np.entitlements" . | nindent 4 }}
+    {{- include "usage.np.valkey" . | nindent 4 }}
+    {{- range $np.configAPIs }}
+    # Configuration API ({{ .namespace }}).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required "networkPolicy.configAPIs[].namespace is required" .namespace }}
+          podSelector:
+            matchLabels:
+              {{- required "networkPolicy.configAPIs[].podLabels must select the API's pods" .podLabels | toYaml | nindent 14 }}
+      ports:
+        - { port: {{ .port | default 8080 }}, protocol: TCP }
+    {{- end }}
+    {{- include "usage.np.observability" . | nindent 4 }}
+---
+# CronJobs: nothing in; out to Postgres, Entitlements (ENT-I1, ENT-I3), the
+# rate-limit Valkey (final API sample), SQS (the close's watermark) and the
+# Pushgateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-jobs
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: jobs
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "usage.selectorLabels" (dict "ctx" . "component" "jobs") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "usage.np.dns" . | nindent 4 }}
+    {{- include "usage.np.istiod" . | nindent 4 }}
+    {{- include "usage.np.postgres" . | nindent 4 }}
+    {{- include "usage.np.entitlements" . | nindent 4 }}
+    {{- include "usage.np.valkey" . | nindent 4 }}
+    {{- include "usage.np.aws" . | nindent 4 }}
+    {{- include "usage.np.observability" . | nindent 4 }}
+{{- if .Values.migrate.enabled }}
+---
+# migrate hook: nothing in; DNS and Postgres only. (On a first install the
+# hook runs after this policy exists: it is post-install.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-migrate
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "usage.selectorLabels" (dict "ctx" . "component" "migrate") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "usage.np.dns" . | nindent 4 }}
+    {{- include "usage.np.postgres" . | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -76,6 +76,8 @@ var (
 	ReconciliationDeltaTokens           *prometheus.GaugeVec
 	ReconciliationOverThresholdFindings *prometheus.GaugeVec
 	PartitionDefaultRows                prometheus.Gauge
+	AddonSettlementsFailed              prometheus.Gauge
+	AddonSettlementPendingMaxAgeSeconds prometheus.Gauge
 )
 
 func must[T any](v T, err error) T {
@@ -179,6 +181,12 @@ func Register() {
 		PartitionDefaultRows = must(gincommon.NewGauge(nil,
 			"commercial_usage_metering_partition_default_rows",
 			"Rows in usage_events_default: a month without its partition (UE-3)."))
+		AddonSettlementsFailed = must(gincommon.NewGauge(nil,
+			"commercial_usage_metering_addon_settlements_failed",
+			"Add-on settlements in failed: an ENT-I3 client defect to fix and reset (LLD §20.4)."))
+		AddonSettlementPendingMaxAgeSeconds = must(gincommon.NewGauge(nil,
+			"commercial_usage_metering_addon_settlement_pending_max_age_seconds",
+			"Age of the oldest pending add-on settlement (0 when none)."))
 	})
 }
 
@@ -349,6 +357,8 @@ func (Sync) Gauges(g port.SyncGauges) {
 	CeilingMissingMaxAgeSeconds.Set(g.MissingMaxAge.Seconds())
 	PeriodsOverdue.Set(float64(g.PeriodsOverdue))
 	PartitionDefaultRows.Set(float64(g.DefaultPartitionRows))
+	AddonSettlementsFailed.Set(float64(g.SettlementsFailed))
+	AddonSettlementPendingMaxAgeSeconds.Set(g.SettlementPendingMaxAge.Seconds())
 	for r, n := range g.RestoresHeld {
 		RestoresHeld.WithLabelValues(string(r)).Set(float64(n))
 	}

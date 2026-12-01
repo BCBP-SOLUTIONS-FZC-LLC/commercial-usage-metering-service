@@ -16,6 +16,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/eventbus"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/service"
 )
 
@@ -227,6 +228,18 @@ func TestClose_SettlementRetryAndFailure(t *testing.T) {
 	_, err := c.svc.Close(ctx, false)
 	assert.ErrorIs(t, err, domain.ErrEntitlementsUnavailable)
 	assert.Equal(t, int64(2), queryInt(t, ctx, d.system, `SELECT count(*) FROM addon_settlements WHERE status = 'pending' AND attempts = 1`))
+	gauges := func() port.SyncGauges {
+		var g port.SyncGauges
+		require.NoError(t, postgres.NewTxRunner(d.system).RunInTx(ctx, func(ctx context.Context) error {
+			var err error
+			g, err = postgres.SyncStore{}.Gauges(ctx, time.Now().Add(time.Hour), time.Hour)
+			return err
+		}))
+		return g
+	}
+	g := gauges()
+	assert.Zero(t, g.SettlementsFailed)
+	assert.GreaterOrEqual(t, g.SettlementPendingMaxAge, 59*time.Minute, "the oldest pending settlement's age")
 	assert.Equal(t, int64(2), queryInt(t, ctx, d.system, `SELECT count(*) FROM usage_periods WHERE status = 'closed'`))
 
 	c.ent.ddErr = nil
@@ -245,6 +258,9 @@ func TestClose_SettlementRetryAndFailure(t *testing.T) {
 	require.NoError(t, queryRow(ctx, d.system, `SELECT status FROM addon_settlements WHERE tenant_id = $1`, []any{other}, &status))
 	assert.Equal(t, "failed", status)
 	assert.Equal(t, 1, c.obs.settlements["period_close:failed"])
+	g = gauges()
+	assert.Equal(t, 1, g.SettlementsFailed, "UsageMeteringAddonSettlementFailed")
+	assert.Zero(t, g.SettlementPendingMaxAge, "nothing pending")
 }
 
 // §9.4: late records after the close make revision 2 with the late tokens,

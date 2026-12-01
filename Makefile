@@ -142,6 +142,7 @@ help:
 	@echo "  make trivy               - build the image and Trivy-scan it like CI (CRITICAL/HIGH/UNKNOWN, fixed only)"
 	@echo "  make check-metrics       - validate metric names, labels, suffixes, and tier compliance"
 	@echo "  make metrics-lint        - metric naming + registry lint (.github/scripts/metricslint.sh)"
+	@echo "  make metrics-registry    - regenerate docs/observability/metric-registry.md"
 	@echo "  make extract-schemas     - derive internal/adapter/outbound/eventbus/schemas/*.json from api/asyncapi.yaml"
 	@echo "  make swag                - regenerate docs/swagger/ from handler annotations"
 	@echo "  make swag-check          - fail if Swagger regeneration would change docs/swagger/ (CI drift gate)"
@@ -215,12 +216,16 @@ lint:
 	$(GO) tool golangci-lint run --build-tags=$(ALL_TEST_TAGS) ./...
 
 # metrics-lint: metric naming and registry lint over
-# internal/adapter/outbound/metrics/ (same script CI runs). The written
-# inventory (docs/observability/metric-registry.md, LLD §11.2) and a /metrics
-# scrape arrive with the observability phase (P8).
+# internal/adapter/outbound/metrics/ (same script CI runs), and the written
+# inventory docs/observability/metric-registry.md (LLD §11.2) must be current.
 .PHONY: metrics-lint
 metrics-lint:
 	bash .github/scripts/metricslint.sh
+
+# metrics-registry: regenerate docs/observability/metric-registry.md (commit it).
+.PHONY: metrics-registry
+metrics-registry:
+	python3 .github/scripts/metric-registry-doc.py
 
 # check-metrics: validate metric names, labels, suffixes, and tier compliance.
 .PHONY: check-metrics

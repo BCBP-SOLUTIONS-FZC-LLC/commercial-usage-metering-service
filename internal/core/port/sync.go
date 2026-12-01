@@ -194,6 +194,11 @@ type SyncGauges struct {
 	// DefaultPartitionRows counts usage_events rows in the default partition
 	// (UE-3, UsageMeteringPartitionMissing).
 	DefaultPartitionRows int64
+	// SettlementsFailed counts addon_settlements rows in failed, and
+	// SettlementPendingMaxAge is the age of the oldest pending one
+	// (UsageMeteringAddonSettlementFailed, §11.3, §20.4).
+	SettlementsFailed       int
+	SettlementPendingMaxAge time.Duration
 }
 
 // ErrTargetNotConfigured is returned by a LimitRenderer for a target with no

@@ -7,11 +7,11 @@ resource) exists only after the hooks that run before install. On a first
 install the api pods start alongside the migration; they need no schema to
 start (readiness only pings the pool), and later phases' readers wait for it. It applies the platform
 library schemas and the domain migrations as usage_migrate over the direct
-DSN (DATABASE_MIGRATE_URL from existingSecret). A failed migration fails the
+DSN (DATABASE_MIGRATE_URL from the migrate Secret, which no app pod reads). A failed migration fails the
 release instead of crash-looping pods.
 
-No Istio sidecar: the Job talks only to RDS, and a sidecar would keep the
-pod running after the migration exits. It still runs as the service account
+No Istio sidecar: the Job talks only to RDS (B-64 records this and the
+post-install timing, which LLD §13.1 gives as pre-install). It still runs as the service account
 with the service's name label (LLD §13.1).
 */ -}}
 {{- if .Values.migrate.enabled }}
@@ -41,11 +41,7 @@ spec:
       serviceAccountName: {{ include "usage.name" . }}
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "usage.podSecurityContext" . | nindent 8 }}
       containers:
         - name: migrate
           image: {{ include "usage.image" . }}
@@ -54,16 +50,15 @@ spec:
           env:
             - name: APP_ENV
               value: {{ .Values.env.APP_ENV | quote }}
-          {{- if .Values.existingSecret }}
-          envFrom:
-            - secretRef:
-                name: {{ .Values.existingSecret }}
-          {{- end }}
+            {{- range .Values.secretKeys.migrate }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "usage.migrateSecretName" $ }}
+                  key: {{ . }}
+            {{- end }}
           resources:
             {{- toYaml .Values.migrate.resources | nindent 12 }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "usage.containerSecurityContext" . | nindent 12 }}
 {{- end }}

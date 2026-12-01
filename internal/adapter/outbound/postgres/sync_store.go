@@ -684,6 +684,14 @@ func (SyncStore) Gauges(ctx context.Context, now time.Time, overdueAfter time.Du
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM usage_events_default`).Scan(&g.DefaultPartitionRows); err != nil {
 		return g, err
 	}
+	var oldestPending *time.Time
+	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status = 'failed'), min(created_at) FILTER (WHERE status = 'pending')
+		FROM addon_settlements WHERE status <> 'recorded'`).Scan(&g.SettlementsFailed, &oldestPending); err != nil {
+		return g, err
+	}
+	if oldestPending != nil {
+		g.SettlementPendingMaxAge = max(0, now.Sub(*oldestPending))
+	}
 	return g, nil
 }
 
