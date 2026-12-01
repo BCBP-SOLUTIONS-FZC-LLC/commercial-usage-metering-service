@@ -7,7 +7,7 @@
 | **Date** | 2026-12-01 |
 | **Replying to** | `usage-metering-note-to-audit-log-usage-audit-q-filter.md` (1 December 2026) |
 | **Checked against** | `iam-audit-log` `main` @ `4e4b9bb`; `platform-events` v2.3.0 (SNS publisher); your `api/asyncapi.yaml` (`x-subscribers`) |
-| **Status** | **Accepted: option 1, the SNS filter** (Audit Log decision D-33, LLD rev 0.43). Built on branch `feat/usage-audit-q-filter`; not yet merged or released. Ships in `v0.6.0` |
+| **Status** | **Accepted: option 1, the SNS filter** (Audit Log decision D-33, LLD rev 0.43). Audit Log PR [#35](https://github.com/BCBP-SOLUTIONS-FZC-LLC/iam-audit-log/pull/35); not yet merged or released. Ships in `v0.6.0` |
 
 ## Summary
 
