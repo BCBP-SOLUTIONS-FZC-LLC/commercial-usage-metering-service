@@ -134,3 +134,33 @@ func TestServiceAccountNameIsFixed(t *testing.T) {
 	}
 	t.Fatal("no ServiceAccount rendered")
 }
+
+// The migrate Job (LLD §4.4): a post-install / pre-upgrade hook without an
+// Istio sidecar (it would keep the Job alive). The ServiceAccount is a normal
+// release resource, never a hook: Helm would delete and recreate a hook SA on
+// every upgrade (new UID) and leave it behind on uninstall.
+func TestMigrateJobHookAndServiceAccountIsNotAHook(t *testing.T) {
+	var job, sa map[string]any
+	for _, doc := range render(t, "values-prod.yaml") {
+		switch {
+		case doc["kind"] == "Job" && dig(doc, "metadata")["name"] == serviceName+"-migrate":
+			job = doc
+		case doc["kind"] == "ServiceAccount":
+			sa = doc
+		}
+	}
+	if job == nil || sa == nil {
+		t.Fatalf("migrate Job and ServiceAccount must both render (job=%v sa=%v)", job != nil, sa != nil)
+	}
+	if got := dig(job, "metadata", "annotations")["helm.sh/hook"]; got != "post-install,pre-upgrade" {
+		t.Errorf("migrate hook = %v, want post-install,pre-upgrade", got)
+	}
+	if a := dig(sa, "metadata", "annotations"); a != nil {
+		if _, hook := a["helm.sh/hook"]; hook {
+			t.Errorf("the ServiceAccount must not be a hook: %v", a)
+		}
+	}
+	if got := dig(job, "spec", "template", "metadata", "annotations")["sidecar.istio.io/inject"]; got != "false" {
+		t.Errorf("migrate pod sidecar injection = %v, want \"false\"", got)
+	}
+}

@@ -34,27 +34,9 @@ jobs:
     timeout-minutes: 40
     outputs:
       pct: ${{ steps.gate.outputs.pct }}
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: usage
-          POSTGRES_USER: app
-          POSTGRES_PASSWORD: app
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U app -d usage"
-          --health-interval 5s --health-timeout 3s --health-retries 10
-      valkey:
-        image: valkey/valkey:7-alpine
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "valkey-cli ping"
-          --health-interval 5s --health-timeout 3s --health-retries 10
+    # No service containers: the postgres and integration suites start their
+    # own (testcontainers) and create the usage_* roles from scripts/init-db.sql.
     env:
-      DATABASE_URL: postgres://app:app@localhost:5432/usage?sslmode=disable
-      DATABASE_SYSTEM_URL: postgres://app:app@localhost:5432/usage?sslmode=disable
-      VALKEY_URL: localhost:6379
       GOPRIVATE: github.com/BCBP-SOLUTIONS-FZC-LLC/*
       GONOSUMDB: github.com/BCBP-SOLUTIONS-FZC-LLC/*
     steps:

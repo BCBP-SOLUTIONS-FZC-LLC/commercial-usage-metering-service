@@ -11,7 +11,7 @@ Guidance for Claude Code in the **Usage & Metering service** (`commercial-usage-
 | Phase | Scope | Status |
 |---|---|---|
 | P0 | Scaffold: module, `cmd/server` (health, metrics, shutdown), tooling, CI, Helm `api`, `.claude/` | **Built** |
-| P1 | Schema, RLS, migrations, `cmd/migrate` | — |
+| P1 | Schema, RLS, grants, partitions, migrations, `cmd/migrate`, app pool and `syspool`, `/readyz` on the pool, migrate hook | **Built** |
 | P2 | Domain; Entitlements client (ENT-I1, ENT-I3) | — |
 | P3 | Usage-feed ingest (`cmd/ingest`); quota events; outbox and inbox | — |
 | P4 | Entitlements events; limit path; token-ceiling read-back; API sampling; lifecycle (`cmd/worker`) | — |
@@ -33,9 +33,11 @@ It **never enforces** (USG-INV-1), **never computes a limit** (USG-INV-2), **nev
 ```bash
 make setup          # .env from .env-example; install git hooks
 make docker-up      # Postgres (5437) + PgBouncer (5436) + Valkey (6385) + floci (4571)
+make migrate        # apply migrations (DATABASE_MIGRATE_URL, usage_migrate)
 make run            # api on :8080 (HTTP_PORT), metrics on :9090
 make ci             # tidy, fmt-check, vet, lint, arch-lint, check-metrics, test-ci, build
 make test-unit      # no Docker
+make test-postgres  # schema, RLS, grants, invariants (testcontainers)
 make test-helm      # chart rules (pod identity; later the access matrix)
 make helm-check     # helm lint + template + kubeconform, three overlays
 make arch-lint      # go-arch-lint (.go-arch-lint.yml)
@@ -50,7 +52,7 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 
 ## Rules that matter most
 
-- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound with SET LOCAL inside `RunInTx`). Ingest, the worker, the jobs and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
+- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
 - **ENT-I3:** deterministic `request_id` (UUID v5 over tenant, period, kind, seq). A `pending` row is written before the call. Retry `409`, `5xx` and timeouts with the **same** id. `400`, `401`, `403`, `404`, `405` set `failed` (LLD §18.1.2).
 - **ENT-I1:** only `404` with `errorCode: "NOT_FOUND"` is an unknown tenant. `ROUTE_NOT_FOUND`, `405` and other `4xx` are client defects (LLD §8.4 step 2).
 - **Conversion:** `converted_at` is the `TenantConverted` envelope `time`, the moment Entitlements resets at (LLD §8.8). `FEATURE_CONVERSION_RESET=true`.
@@ -74,4 +76,4 @@ Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <s
 - **`docs-consistency-reviewer`**: docs against code and each other.
 - **`contract-checker`**: this service's contracts against Entitlements, IAM, the AI team, Platform edge, Billing and Audit Log.
 
-More `.claude/*.md` reference files (architecture, key files, schema, API and events, flows, operations) are added as the phases that need them land.
+Reference files: [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions). More (key files, API and events, flows, operations) are added as the phases that need them land.

@@ -1,0 +1,69 @@
+{{- /*
+Schema migration (LLD §4.4, §13.1, §19.1): cmd/migrate once per release.
+
+Hooks: pre-upgrade, so an upgrade migrates before the new pods roll; and
+post-install, because on a first install the ServiceAccount (a normal release
+resource) exists only after the hooks that run before install. On a first
+install the api pods start alongside the migration; they need no schema to
+start (readiness only pings the pool), and later phases' readers wait for it. It applies the platform
+library schemas and the domain migrations as usage_migrate over the direct
+DSN (DATABASE_MIGRATE_URL from existingSecret). A failed migration fails the
+release instead of crash-looping pods.
+
+No Istio sidecar: the Job talks only to RDS, and a sidecar would keep the
+pod running after the migration exits. It still runs as the service account
+with the service's name label (LLD §13.1).
+*/ -}}
+{{- if .Values.migrate.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "usage.name" . }}-migrate
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "usage.labels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "usage.name" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: {{ include "usage.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/migrate"]
+          env:
+            - name: APP_ENV
+              value: {{ .Values.env.APP_ENV | quote }}
+          {{- if .Values.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

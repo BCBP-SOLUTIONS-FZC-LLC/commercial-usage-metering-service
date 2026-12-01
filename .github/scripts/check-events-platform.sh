@@ -11,6 +11,8 @@ cd "$(dirname "$0")/../.."
 fail=0
 EVENTBUS_PUBLISHER="internal/adapter/outbound/eventbus/publisher.go"
 IDEMPOTENCY_REPO="internal/adapter/outbound/postgres/idempotency_repository.go"
+# migrate.go may import pkg/inbox only to apply its schema (inbox.ApplySchema).
+MIGRATE_FILE="internal/adapter/outbound/postgres/migrate.go"
 
 # 1. outbox.Enqueue*/EnqueueOrdered outside the designated publisher.
 # Two-pass: find candidate files, then confirm the pattern on a non-comment line.
@@ -32,6 +34,14 @@ done < <(grep -rlE '\boutbox\.(Enqueue|EnqueueOrdered)\b' --include='*.go' cmd/ 
 while IFS= read -r f; do
   [[ "$f" == "$IDEMPOTENCY_REPO" ]] && continue
   [[ "$f" == *"_test.go" ]] && continue
+  if [[ "$f" == "$MIGRATE_FILE" ]]; then
+    # Allowed to call inbox.ApplySchema, nothing else from the package.
+    if grep -v '^\s*//' "$f" | grep -oE '\binbox\.[A-Za-z]+' | grep -qv '^inbox\.ApplySchema$'; then
+      echo "::error file=$f::$MIGRATE_FILE may use only inbox.ApplySchema."
+      fail=1
+    fi
+    continue
+  fi
   echo "::error file=$f::Direct import of platform-events pkg/inbox outside $IDEMPOTENCY_REPO. All inbox operations go through port.Inbox / InboxRepository."
   fail=1
 done < <(grep -rl '"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/inbox"' --include='*.go' cmd/ internal/ 2>/dev/null || true)
