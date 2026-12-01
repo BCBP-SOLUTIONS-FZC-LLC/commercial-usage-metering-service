@@ -6,6 +6,10 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ## [Unreleased]
 
+### Security
+
+- OpenTelemetry `v1.46.0` → `v1.47.0` (otel, sdk, trace, metric, otlptrace; GO-2026-6974, GO-2026-6975, reachable per govulncheck).
+
 ### Added — P2 domain and Entitlements client
 
 - **Domain** (`internal/core/domain`, standard library only):
