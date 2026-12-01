@@ -12,7 +12,8 @@ cd "$(dirname "$0")/../.."
 fail=0
 
 # Extract metric name strings from prometheus constructor calls.
-names=$(grep -rEoh 'Name:[[:space:]]*"[^"]+"' --include='*.go' internal/adapter/outbound/metrics/ 2>/dev/null \
+# Not test files, and not a field ending in Name (ServiceName: …).
+names=$(grep -rEoh '(^|[^A-Za-z_])Name:[[:space:]]*"[^"]+"' --include='*.go' --exclude='*_test.go' internal/adapter/outbound/metrics/ 2>/dev/null \
         | grep -oE '"[^"]+"' | tr -d '"' | sort -u || true)
 
 if [ -z "$names" ]; then
