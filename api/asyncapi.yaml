@@ -1,0 +1,403 @@
+asyncapi: "3.0.0"
+
+info:
+  title: Commercial Usage & Metering Service — Event Contracts
+  version: "0.1.0"
+  description: |
+    Produces quota and period events on SNS `usage-events` (LLD §7.2):
+    `TenantQuotaWarning`, `TenantQuotaExceeded`, `TenantQuotaRestored` and
+    `UsagePeriodClosed`. Every event is written to the outbox in the
+    transaction that changes the state it reports, and is published
+    Glue-framed (registry `usage-events`, schema name = event type).
+    Payloads are open (`additionalProperties: true`).
+
+    Consumes the AI team's usage feed on `gateway-usage-q` (LLD §7.3.1). The
+    feed's topic, schema and batching are still to be agreed (UM-OQ-12); the
+    record below is this service's pinned copy, and the decoder accepts a
+    single record, `{"records": [...]}`, an array, or a platform-events
+    envelope around them, plain or Glue-framed.
+
+    Consumes Entitlements' `TenantEntitlementsChanged` on `entitlement-usage-q`
+    (LLD §7.3.2) and IAM's lifecycle events on `tenant-usage-q` and
+    `membership-usage-q` (§7.3.3). Those payloads are the producers'; the
+    copies below list only the fields this service reads and stay open.
+  contact:
+    name: BCBP Solutions Commercial Team
+    email: platform@bcbpsolutions.com
+
+servers:
+  production:
+    host: "sns.ap-south-1.amazonaws.com"
+    protocol: "sns"
+    description: "AWS SNS usage-events topic"
+
+channels:
+  usageEvents:
+    address: "arn:aws:sns:{region}:{account}:usage-events"
+    description: "SNS topic for every event this service produces."
+    x-subscribers:
+      - {queue: usage-audit-q, service: iam-audit-log, events: [TenantQuotaWarning, TenantQuotaExceeded, TenantQuotaRestored]}
+      - {queue: usage-notification-q, service: notification, events: [TenantQuotaWarning, TenantQuotaExceeded, TenantQuotaRestored]}
+      - {queue: usage-rag-q, service: llm-retrieval-generation, events: [TenantQuotaRestored]}
+      - {queue: usage-billing-q, service: commercial-billing, events: [UsagePeriodClosed]}
+    bindings:
+      sns:
+        policy:
+          statements: []
+
+  gatewayUsage:
+    address: "arn:aws:sqs:{region}:{account}:gateway-usage-q"
+    description: "SQS queue receiving the AI team's usage feed (one record per Gateway call)."
+    bindings:
+      sqs:
+        queue:
+          name: gateway-usage-q
+
+  entitlementUsage:
+    address: "arn:aws:sqs:{region}:{account}:entitlement-usage-q"
+    description: "SQS queue on SNS entitlement-events (UM-OQ-4). Thin invalidations: the worker re-reads ENT-I1."
+    bindings:
+      sqs:
+        queue:
+          name: entitlement-usage-q
+
+  tenantUsage:
+    address: "arn:aws:sqs:{region}:{account}:tenant-usage-q"
+    description: "SQS queue on SNS iam-tenant-events (Realm Provisioner)."
+    bindings:
+      sqs:
+        queue:
+          name: tenant-usage-q
+
+  membershipUsage:
+    address: "arn:aws:sqs:{region}:{account}:membership-usage-q"
+    description: "SQS queue on SNS iam-membership-events (Org Membership)."
+    bindings:
+      sqs:
+        queue:
+          name: membership-usage-q
+
+operations:
+  publishTenantQuotaWarning:
+    action: send
+    channel:
+      $ref: "#/channels/usageEvents"
+    summary: "A tenant reached the warning share (QUOTA_WARNING_PCT) of a limit."
+    description: |
+      At most once per tenant, period, resource and limit value (USG-EVT-1).
+      Consumers: Audit Log (usage-audit-q), Notification (usage-notification-q).
+    messages:
+      - $ref: "#/components/messages/TenantQuotaWarning"
+
+  publishTenantQuotaExceeded:
+    action: send
+    channel:
+      $ref: "#/channels/usageEvents"
+    summary: "A tenant reached a limit."
+    description: |
+      Informational: the Gateway or the ingress already refuses new calls.
+      At most once per tenant, period, resource and limit value (USG-EVT-1).
+      Consumers: Audit Log (usage-audit-q), Notification (usage-notification-q).
+    messages:
+      - $ref: "#/components/messages/TenantQuotaExceeded"
+
+  publishTenantQuotaRestored:
+    action: send
+    channel:
+      $ref: "#/channels/usageEvents"
+    summary: "A tenant has headroom again at every enforcement point."
+    description: |
+      Only after the enforcement points acknowledged, or the token ceiling was
+      read back with headroom (USG-INV-5). Consumers: Retrieval & Generation
+      (usage-rag-q), Audit Log, Notification.
+    messages:
+      - $ref: "#/components/messages/TenantQuotaRestored"
+
+  publishUsagePeriodClosed:
+    action: send
+    channel:
+      $ref: "#/channels/usageEvents"
+    summary: "A tenant's period totals, one event per close revision."
+    description: |
+      Billing stores them for reference (BL-OQ-24); a re-close sends the same
+      type with revision + 1 and a newer envelope time. Consumer: Billing
+      (usage-billing-q).
+    messages:
+      - $ref: "#/components/messages/UsagePeriodClosed"
+
+  consumeGatewayUsage:
+    action: receive
+    channel:
+      $ref: "#/channels/gatewayUsage"
+    summary: "Count the AI team's usage records (LLD §8.1)."
+    description: |
+      Batches of up to 10 messages are counted in one transaction, deduplicated
+      on (month, call_id). Records with a content field, a timestamp more than
+      MAX_FUTURE_SKEW ahead, or an invalid field go to the DLQ at once.
+    messages:
+      - $ref: "#/components/messages/InboundUsageRecord"
+
+  consumeEntitlementUsage:
+    action: receive
+    channel:
+      $ref: "#/channels/entitlementUsage"
+    summary: "Request an ENT-I1 sync unless the version is already applied (LLD §7.3.2)."
+    description: |
+      Entitlements puts `tenant_entitlements_changed` on the wire as the type;
+      `TenantEntitlementsChanged` is accepted too.
+    messages:
+      - $ref: "#/components/messages/TenantEntitlementsChanged"
+
+  consumeTenantUsage:
+    action: receive
+    channel:
+      $ref: "#/channels/tenantUsage"
+    summary: "Conversion, suspension, operator reactivation, offboarding (LLD §7.3.3, §8.8, §8.9)."
+    description: |
+      Applied last-writer-wins on the envelope time; offboarded is terminal.
+      TenantConverted's envelope time is the conversion moment. `reason` and
+      `export_s3_key` are never read. TenantReactivated with source billing
+      is acknowledged and ignored (it arrives through Entitlements).
+    messages:
+      - $ref: "#/components/messages/TenantConverted"
+      - $ref: "#/components/messages/TenantSuspended"
+      - $ref: "#/components/messages/TenantReactivated"
+      - $ref: "#/components/messages/TenantOffboarded"
+
+  consumeMembershipUsage:
+    action: receive
+    channel:
+      $ref: "#/channels/membershipUsage"
+    summary: "Purge the tenant's metering data; financial records are kept (LLD §15.2)."
+    messages:
+      - $ref: "#/components/messages/TenantMembershipsPurged"
+
+components:
+  messages:
+    TenantQuotaWarning:
+      name: TenantQuotaWarning
+      title: Tenant Quota Warning
+      summary: "A tenant reached the warning share of a limit."
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantQuotaWarningPayload"
+
+    TenantQuotaExceeded:
+      name: TenantQuotaExceeded
+      title: Tenant Quota Exceeded
+      summary: "A tenant reached a limit."
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantQuotaExceededPayload"
+
+    TenantQuotaRestored:
+      name: TenantQuotaRestored
+      title: Tenant Quota Restored
+      summary: "A tenant has headroom again."
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantQuotaRestoredPayload"
+
+    UsagePeriodClosed:
+      name: UsagePeriodClosed
+      title: Usage Period Closed
+      summary: "A tenant's period totals at close."
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/UsagePeriodClosedPayload"
+
+    InboundUsageRecord:
+      name: UsageRecord
+      title: Usage Record (inbound from the AI team's forwarder)
+      summary: "One Gateway call: tokens, model, payer. Never prompt or answer text."
+      contentType: application/json
+      x-lifecycle:
+        status: active
+      payload:
+        $ref: "#/components/schemas/InboundUsageRecordPayload"
+
+    TenantEntitlementsChanged:
+      name: tenant_entitlements_changed
+      title: Tenant Entitlements Changed (inbound from Entitlements)
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantEntitlementsChangedPayload"
+
+    TenantConverted:
+      name: TenantConverted
+      title: Tenant Converted (inbound from Realm Provisioner)
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantConvertedPayload"
+
+    TenantSuspended:
+      name: TenantSuspended
+      title: Tenant Suspended (inbound from Realm Provisioner)
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantSuspendedPayload"
+
+    TenantReactivated:
+      name: TenantReactivated
+      title: Tenant Reactivated (inbound from Realm Provisioner)
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantReactivatedPayload"
+
+    TenantOffboarded:
+      name: TenantOffboarded
+      title: Tenant Offboarded (inbound from Realm Provisioner)
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantOffboardedPayload"
+
+    TenantMembershipsPurged:
+      name: TenantMembershipsPurged
+      title: Tenant Memberships Purged (inbound from Org Membership)
+      contentType: application/json
+      payload:
+        $ref: "#/components/schemas/TenantMembershipsPurgedPayload"
+
+  schemas:
+    TenantQuotaWarningPayload:
+      type: object
+      additionalProperties: true
+      required: [tenant_id, resource, used, limit, period_end]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        resource: {type: string, enum: [llm_tokens, api_requests]}
+        used: {type: integer, minimum: 0}
+        limit: {type: integer, minimum: 0}
+        threshold_pct: {type: integer, minimum: 1, maximum: 100}
+        period_start: {type: string, format: date-time}
+        period_end: {type: string, format: date-time}
+        plan_code: {type: string}
+        is_trial: {type: boolean}
+
+    TenantQuotaExceededPayload:
+      type: object
+      additionalProperties: true
+      required: [tenant_id, resource, used, limit, period_end]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        resource: {type: string, enum: [llm_tokens, api_requests]}
+        used: {type: integer, minimum: 0}
+        limit: {type: integer, minimum: 0}
+        threshold_pct: {type: integer, minimum: 1, maximum: 100}
+        period_start: {type: string, format: date-time}
+        period_end: {type: string, format: date-time}
+        plan_code: {type: string}
+        is_trial: {type: boolean}
+
+    TenantQuotaRestoredPayload:
+      type: object
+      additionalProperties: true
+      required: [tenant_id, resource, limit, period_start, cause]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        resource: {type: string, enum: [llm_tokens, api_requests]}
+        limit: {type: [integer, "null"], minimum: 0}
+        period_start: {type: string, format: date-time}
+        cause: {type: string, enum: [window_reset, limit_raised]}
+        entitlement_version: {type: integer, minimum: 0}
+        detail: {type: [string, "null"]}
+
+    UsagePeriodClosedPayload:
+      type: object
+      additionalProperties: true
+      required: [tenant_id, period_start, period_end, tokens_total, api_requests_total, addon_consumed, limits]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        period_start: {type: string, format: date-time}
+        period_end: {type: string, format: date-time}
+        tokens_total: {type: integer, minimum: 0}
+        api_requests_total: {type: integer, minimum: 0}
+        addon_consumed: {type: integer, minimum: 0}
+        limits:
+          type: object
+          additionalProperties: true
+          properties:
+            llm_token_quota_monthly: {type: [integer, "null"], minimum: 0}
+            base_token_quota: {type: [integer, "null"], minimum: 0}
+            api_request_budget_monthly: {type: [integer, "null"], minimum: 0}
+            api_rate_limit_rps: {type: [integer, "null"], minimum: 0}
+            model_tier: {type: string}
+            entitlement_version: {type: integer, minimum: 0}
+        period_kind: {type: string, enum: [monthly, conversion_split]}
+        revision: {type: integer, minimum: 1}
+        tokens_platform: {type: integer, minimum: 0}
+        is_trial: {type: boolean}
+        plan_code: {type: [string, "null"]}
+        ingest_complete: {type: boolean}
+        close_run_id: {type: string, format: uuid}
+
+    InboundUsageRecordPayload:
+      type: object
+      additionalProperties: true
+      required: [call_id, tenant_id, tokens_in, tokens_out, timestamp, model_profile, backend]
+      properties:
+        call_id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        tokens_in: {type: integer, minimum: 0}
+        tokens_out: {type: integer, minimum: 0}
+        timestamp: {type: string, format: date-time}
+        model_profile: {type: string, minLength: 1}
+        backend: {type: string, minLength: 1}
+        task_class: {type: string}
+        payer: {type: string, enum: [tenant, platform]}
+        capability: {type: string}
+        correlation_id: {type: string}
+        residency: {type: string}
+
+    TenantEntitlementsChangedPayload:
+      description: "Entitlements' payload (its asyncapi.yaml); tenant_id and version are read, the rest is informative."
+      type: object
+      additionalProperties: true
+      required: [tenant_id, version]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        cause: {type: string}
+        computed_at: {type: string, format: date-time}
+
+    TenantConvertedPayload:
+      description: "IAM's payload; only tenant_id is read (and source on TenantReactivated). The envelope time is the moment applied."
+      type: object
+      additionalProperties: true
+      required: [tenant_id]
+      properties:
+        tenant_id: {type: string, format: uuid}
+
+    TenantSuspendedPayload:
+      description: "IAM's payload; only tenant_id is read (and source on TenantReactivated). The envelope time is the moment applied."
+      type: object
+      additionalProperties: true
+      required: [tenant_id]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        source: {type: string, enum: [billing_lapse, operator]}
+
+    TenantReactivatedPayload:
+      description: "IAM's payload; only tenant_id is read (and source on TenantReactivated). The envelope time is the moment applied."
+      type: object
+      additionalProperties: true
+      required: [tenant_id]
+      properties:
+        tenant_id: {type: string, format: uuid}
+        source: {type: string}
+
+    TenantOffboardedPayload:
+      description: "IAM's payload; only tenant_id is read (and source on TenantReactivated). The envelope time is the moment applied."
+      type: object
+      additionalProperties: true
+      required: [tenant_id]
+      properties:
+        tenant_id: {type: string, format: uuid}
+
+    TenantMembershipsPurgedPayload:
+      description: "IAM's payload; only tenant_id is read (and source on TenantReactivated). The envelope time is the moment applied."
+      type: object
+      additionalProperties: true
+      required: [tenant_id]
+      properties:
+        tenant_id: {type: string, format: uuid}

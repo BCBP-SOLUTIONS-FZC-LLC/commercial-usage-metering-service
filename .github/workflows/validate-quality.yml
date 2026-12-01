@@ -156,27 +156,32 @@ jobs:
           fi
           echo "Dockerfile base images are digest-pinned."
 
-      # Helm lint (--strict) + helm template × 3 values combos + kubeconform.
-      # Runs inline here (same job as the Go quality checks) so there is no
-      # extra parallel job slot.
+      # Helm lint (--strict) + helm template × 4 values combos + kubeconform,
+      # then promtool on the alert rules. Runs inline here (same job as the Go
+      # quality checks) so there is no extra parallel job slot.
       #
       # Values combinations exercised:
-      #   base only | base+values-dev.yaml | base+values-prod.yaml
+      #   base | base+dev | base+staging | base+prod (all but dev with the
+      #   pipeline's account values, test/helm/testdata/values-pipeline.yaml)
       #
       # kubeconform validates standard K8s resources (K8s 1.31.0 schemas).
-      # CRD kinds (ServiceMonitor, PrometheusRule, HTTPRoute, SecurityPolicy,
-      # AuthorizationPolicy) are skipped via -ignore-missing-schemas.
+      # CRD kinds are skipped via -ignore-missing-schemas; test/helm covers them.
       - name: Cache helm + kubeconform binaries
         uses: actions/cache@v6.1.0
         with:
           path: ~/go/bin
           key: helm-check-tools-${{ runner.os }}-helm3.16.3-kubeconform0.6.7
 
-      - name: Helm lint + template + kubeconform
+      - name: Install promtool
+        run: |
+          curl -fsSL https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz \
+            | tar -xz --strip-components=1 -C /usr/local/bin prometheus-3.5.0.linux-amd64/promtool
+
+      - name: Helm lint + template + kubeconform + promtool
         run: bash .github/scripts/helm-check.sh
 
-      # Chart rules helm-check cannot see: every pod template runs as
-      # ServiceAccount commercial-usage-metering with the exact name label and a
-      # component label (LLD §13.1); later the CD-19 access matrix (§10.2).
+      # Chart rules helm-check cannot see: pod identity (LLD §13.1), the CD-19
+      # access matrix (§10.2), per-process secrets, CronJobs, routes, guards
+      # and alerts with their runbooks.
       - name: Helm access and identity tests
         run: make test-helm

@@ -1,2 +1,13 @@
+# Production. The deploy pipeline (release.yml) sets the IRSA role
+# (serviceAccount.annotations) and networkPolicy.postgresCIDRs from the
+# production environment's GitHub variables; the chart refuses to render
+# prod without them. Queue URLs and the topic ARN come from OpenBao.
 env:
   APP_ENV: prod
+  # Finance's bucket (FN-C); key yyyy/mm/bedrock-usage-export-YYYY-MM[-rN].csv.
+  RECON_SOURCE_BUCKET: finance-bedrock-reconciliation
+externalSecret:
+  secretPath: commercial/prod/usage-metering
+  migrateSecretPath: commercial/prod/usage-metering-migrate
+gateway:
+  hostnames: [api.bcbpsolutions.com]

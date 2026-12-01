@@ -13,7 +13,1064 @@
     },
     "host": "localhost:8080",
     "basePath": "/",
-    "paths": {},
+    "paths": {
+        "/api/v1/internal/tenants/{id}/usage": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Current period usage for Entitlements and Billing (UM-I1)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.UsageView"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/internal/tenants/{id}/usage/addon-settlements": {
+            "post": {
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Settle add-on consumption before a pack expires (UM-I2)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "settle:<addon_id>:<expires_at>:<attempt_at>",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.SettleResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/tenants/{id}/usage": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "A tenant's usage for a month: counters, closed totals, settlements, corrections, sync (UM-O1)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "YYYY-MM; default the current month",
+                        "name": "month",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.monthBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/tenants/{id}/usage/corrections": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Record a metering correction (UM-O4)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replayed for 24 h",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Correction",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.correctionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/service.CorrectionResult"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/tenants/{id}/usage/limit-sync": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Force an ENT-I1 re-read and re-render for one tenant (UM-O5)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Replayed for 24 h",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.limitSyncRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/http.limitSyncResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/usage/reconciliation-runs": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Start a usage-versus-provider-invoice reconciliation run (UM-O2)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Replayed for 24 h",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Run",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.reconRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/http.reconStarted"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/usage/reconciliation-runs/{run_id}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Reconciliation run result and findings (UM-O3)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Run id",
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.ReconRun"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/usage/reports/trial-usage": {
+            "get": {
+                "produces": [
+                    "application/json",
+                    "text/csv"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Trial usage report (UM-O6)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "YYYY-MM; default the previous month",
+                        "name": "month",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.TrialReport"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/operator/usage/sync-drift": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operator"
+                ],
+                "summary": "Tenants whose acknowledged version lags, by target (UM-O7)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "1–1000, default 100",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.driftBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/tenants/{id}/usage": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tenant"
+                ],
+                "summary": "Current period usage, limits and activation (UM-T1)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Equals :id",
+                        "name": "x-tenant-id",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-joined; tenant_owner or tenant_admin",
+                        "name": "x-tenant-roles",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.UsageView"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "definitions": {
+        "domain.APIUsage": {
+            "type": "object",
+            "properties": {
+                "activation": {
+                    "$ref": "#/definitions/domain.Activation"
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "rate_limit_rps": {
+                    "type": "integer"
+                },
+                "remaining": {
+                    "type": "integer"
+                },
+                "sampled_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "unlimited": {
+                    "type": "boolean"
+                },
+                "used": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.Activation": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "active_version": {
+                    "type": "integer"
+                },
+                "entitlement_version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.AddonUsage": {
+            "type": "object",
+            "properties": {
+                "balance_remaining": {
+                    "type": "integer"
+                },
+                "capacity": {
+                    "type": "integer"
+                },
+                "settled_this_period": {
+                    "type": "integer"
+                },
+                "used": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.PeriodKind": {
+            "type": "string",
+            "enum": [
+                "monthly",
+                "conversion_split"
+            ],
+            "x-enum-comments": {
+                "PeriodConversionSplit": "§8.8"
+            },
+            "x-enum-descriptions": [
+                "",
+                "§8.8"
+            ],
+            "x-enum-varnames": [
+                "PeriodMonthly",
+                "PeriodConversionSplit"
+            ]
+        },
+        "domain.PlanQuota": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
+                },
+                "used": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.ReconFinding": {
+            "type": "object",
+            "properties": {
+                "delta_tokens": {
+                    "type": "integer"
+                },
+                "dimension": {
+                    "type": "string"
+                },
+                "finding_id": {
+                    "type": "string"
+                },
+                "ingested_tokens": {
+                    "type": "integer"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "over_threshold": {
+                    "type": "boolean"
+                },
+                "provider_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.ReconRun": {
+            "type": "object",
+            "properties": {
+                "completed_at": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ReconFinding"
+                    }
+                },
+                "month": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "requested_by": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "source_kind": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "totals": {
+                    "$ref": "#/definitions/domain.ReconTotals"
+                }
+            }
+        },
+        "domain.ReconTotals": {
+            "type": "object",
+            "properties": {
+                "delta_pct": {
+                    "description": "null when the provider figure is 0",
+                    "type": "number"
+                },
+                "delta_tokens": {
+                    "type": "integer"
+                },
+                "ingested_tokens": {
+                    "type": "integer"
+                },
+                "provider_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.TokenUsage": {
+            "type": "object",
+            "properties": {
+                "activation": {
+                    "$ref": "#/definitions/domain.Activation"
+                },
+                "addon": {
+                    "$ref": "#/definitions/domain.AddonUsage"
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "plan_quota": {
+                    "$ref": "#/definitions/domain.PlanQuota"
+                },
+                "remaining": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "unlimited": {
+                    "type": "boolean"
+                },
+                "used": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.TrialMetric": {
+            "type": "object",
+            "properties": {
+                "breached": {
+                    "type": "boolean"
+                },
+                "threshold": {
+                    "description": "percent",
+                    "type": "number"
+                },
+                "value": {
+                    "description": "percent",
+                    "type": "number"
+                }
+            }
+        },
+        "domain.TrialReport": {
+            "type": "object",
+            "properties": {
+                "generated_at": {
+                    "type": "string"
+                },
+                "job_run_id": {
+                    "type": "string"
+                },
+                "month": {
+                    "type": "string"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.TrialRow"
+                    }
+                },
+                "thresholds": {
+                    "$ref": "#/definitions/domain.TrialThresholds"
+                }
+            }
+        },
+        "domain.TrialRow": {
+            "type": "object",
+            "properties": {
+                "addon_tokens_used": {
+                    "type": "integer"
+                },
+                "addons_exhausted_before_conversion": {
+                    "type": "boolean"
+                },
+                "converted_at": {
+                    "type": "string"
+                },
+                "plan_code": {
+                    "type": "string"
+                },
+                "second_allocation": {
+                    "type": "boolean"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tokens_after_boundary": {
+                    "type": "integer"
+                },
+                "tokens_by_backend": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
+                "trial_profile": {
+                    "type": "string"
+                },
+                "trial_profile_tokens_used": {
+                    "type": "integer"
+                },
+                "trial_tokens_total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.TrialThresholds": {
+            "type": "object",
+            "properties": {
+                "addon_exhausted_tenants_pct": {
+                    "description": "AddonExhausted: of all trial tenants (HLD P-4A), the share that used\nall their add-on capacity and did not convert in the month. Capacity\nincludes granted packs, so this is an upper bound: Finance computes\nP-4A from it with Billing's trial purchases (FN-E-2, option a).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.TrialMetric"
+                        }
+                    ]
+                },
+                "enterprise_trial_tokens_pct": {
+                    "$ref": "#/definitions/domain.TrialMetric"
+                },
+                "second_allocation_tenants_pct": {
+                    "$ref": "#/definitions/domain.TrialMetric"
+                },
+                "second_allocation_tokens_pct": {
+                    "$ref": "#/definitions/domain.TrialMetric"
+                }
+            }
+        },
+        "domain.UsageView": {
+            "type": "object",
+            "properties": {
+                "freshness": {
+                    "$ref": "#/definitions/domain.ViewFreshness"
+                },
+                "model_tier": {
+                    "type": "string"
+                },
+                "period": {
+                    "$ref": "#/definitions/domain.ViewPeriod"
+                },
+                "resources": {
+                    "$ref": "#/definitions/domain.ViewResources"
+                },
+                "tenant_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.ViewFreshness": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "type": "string"
+                },
+                "ingest_lag_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.ViewPeriod": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/domain.PeriodKind"
+                },
+                "start": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.ViewResources": {
+            "type": "object",
+            "properties": {
+                "api_requests": {
+                    "$ref": "#/definitions/domain.APIUsage"
+                },
+                "llm_tokens": {
+                    "$ref": "#/definitions/domain.TokenUsage"
+                }
+            }
+        },
+        "http.correctionBody": {
+            "type": "object",
+            "properties": {
+                "applied_revision": {
+                    "type": "integer"
+                },
+                "correction_id": {
+                    "type": "string"
+                },
+                "delta": {
+                    "type": "integer"
+                },
+                "operator_id": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "reconciliation_finding_id": {
+                    "type": "string"
+                },
+                "resource": {
+                    "type": "string"
+                },
+                "shortfall_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.correctionRequest": {
+            "type": "object",
+            "properties": {
+                "delta": {
+                    "type": "integer"
+                },
+                "month": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "reconciliation_finding_id": {
+                    "type": "string"
+                },
+                "resource": {
+                    "type": "string"
+                },
+                "shortfall_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.counterBody": {
+            "type": "object",
+            "properties": {
+                "evaluated_limit": {
+                    "type": "integer"
+                },
+                "resource": {
+                    "type": "string"
+                },
+                "restore_pending": {
+                    "type": "boolean"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "used": {
+                    "type": "integer"
+                }
+            }
+        },
+        "http.driftBody": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/port.DriftRow"
+                    }
+                }
+            }
+        },
+        "http.limitSyncRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.limitSyncResponse": {
+            "type": "object",
+            "properties": {
+                "desired_version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "http.monthBody": {
+            "type": "object",
+            "properties": {
+                "corrections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.correctionBody"
+                    }
+                },
+                "month": {
+                    "type": "string"
+                },
+                "periods": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.monthPeriodBody"
+                    }
+                },
+                "settlements": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/port.SettlementRow"
+                    }
+                },
+                "sync": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/port.DriftRow"
+                    }
+                },
+                "tenant_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.monthPeriodBody": {
+            "type": "object",
+            "properties": {
+                "counters": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.counterBody"
+                    }
+                },
+                "end": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "totals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.totalsBody"
+                    }
+                }
+            }
+        },
+        "http.reconRequest": {
+            "type": "object",
+            "properties": {
+                "month": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "source_kind": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.reconStarted": {
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "http.totalsBody": {
+            "type": "object",
+            "properties": {
+                "addon_capacity": {
+                    "type": "integer"
+                },
+                "addon_consumed": {
+                    "type": "integer"
+                },
+                "api_requests_total": {
+                    "type": "integer"
+                },
+                "closed_at": {
+                    "type": "string"
+                },
+                "corrections_total": {
+                    "type": "integer"
+                },
+                "ingest_complete": {
+                    "type": "boolean"
+                },
+                "limits": {
+                    "type": "object"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "tokens_platform": {
+                    "type": "integer"
+                },
+                "tokens_total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "port.DriftRow": {
+            "type": "object",
+            "properties": {
+                "acked_version": {
+                    "type": "integer"
+                },
+                "attempts": {
+                    "type": "integer"
+                },
+                "desired_at": {
+                    "type": "string"
+                },
+                "desired_version": {
+                    "type": "integer"
+                },
+                "frozen": {
+                    "type": "boolean"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "mismatch_since": {
+                    "type": "string"
+                },
+                "target": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "port.SettlementRow": {
+            "type": "object",
+            "properties": {
+                "attempts": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "recorded_at": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "tokens_covered": {
+                    "type": "integer"
+                },
+                "tokens_reported": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.CorrectionResult": {
+            "type": "object",
+            "properties": {
+                "applied_revision": {
+                    "type": "integer"
+                },
+                "correction_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.SettleResult": {
+            "type": "object",
+            "properties": {
+                "drawdown_id": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string"
+                },
+                "settled_this_period": {
+                    "type": "integer"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tokens_settled": {
+                    "type": "integer"
+                }
+            }
+        }
+    },
     "tags": [
         {
             "name": "tenant",

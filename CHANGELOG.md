@@ -10,6 +10,201 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 - OpenTelemetry `v1.46.0` → `v1.47.0` (otel, sdk, trace, metric, otlptrace; GO-2026-6974, GO-2026-6975, reachable per govulncheck).
 
+### Added — P8 deploy and observability
+
+- **Full Helm chart** (LLD §13):
+  - **Workloads:** `api`, `ingest` and `worker` Deployments from one template, with `maxUnavailable: 0`, zone spread and §13.2 resources. Seven CronJobs (UTC, `Forbid`, `backoffLimit: 0`) and the `migrate` hook. Every pod runs as ServiceAccount `commercial-usage-metering` with the fixed name label, told apart by `component` (`api`, `ingest`, `worker`, `jobs`, `migrate`).
+  - **Scaling:** api HPA 2–4 on CPU. ingest HPA 2–6 on `ingest_lag_seconds` through prometheus-adapter, or a KEDA ScaledObject (`ingest.autoscaling.mode`, B-65). PDBs `minAvailable: 1`.
+  - **Istio:** native sidecars on every pod but the migrate hook, so CronJob pods exit (B-64). PeerAuthentication STRICT; the metrics port alone is PERMISSIVE for a plaintext scrape.
+  - `kubeVersion` is now `>=1.30.0-0`.
+- **Secrets** (§10.5, B-66): two ExternalSecrets from OpenBao. Each process reads only its own keys (the dev-only Entitlements token only where Entitlements is called); `DATABASE_MIGRATE_URL` is in the migrate hook's own Secret.
+- **Policies** (§10.2, B-67):
+  - The AuthorizationPolicy admits exactly the table: the gateway on `/api/v1/tenants/*` and `/api/v1/operator/*`; Entitlements on `/api/v1/internal/*`; Billing on `GET /api/v1/internal/tenants/{*}/usage`; metrics and probes. ingest and the worker take metrics and probes only.
+  - One NetworkPolicy per workload with least-privilege egress. Only the api reaches an IAM service (Audit Log, USG-INV-11).
+- **Gateway:** HTTPRoutes for UM-T1 and UM-O1 to UM-O7 (anchored path and method per route). SecurityPolicies: CORS on the tenant route, and the `platform` JWT provider on the operator route once configured.
+- **Render guards:** staging and prod fail to render when any of these holds:
+  - the mesh, a policy or the NetworkPolicy is off;
+  - the IRSA role is missing or uses the placeholder account;
+  - `networkPolicy.postgresCIDRs` is empty;
+  - the production finance bucket is set outside prod.
+- **Observability** (§11, B-68):
+  - ServiceMonitor for the three processes.
+  - PrometheusRule with every §11.3 alert, scoped to `service="commercial-usage-metering"`, each with its runbook (a test requires one per alert). `UsageMeteringFeedSilent` waits for the AI team's Gateway metric (`prometheusRule.gatewayTrafficExpr`).
+  - New worker gauges `addon_settlements_failed` and `addon_settlement_pending_max_age_seconds`.
+  - CronJobs push their metrics to `PUSHGATEWAY_URL` at the end of each run.
+  - `docs/observability/metric-registry.md` is generated (`make metrics-registry`) and checked in CI.
+- **Runbooks** (§20, B-69): `docs/runbooks/`, one per alert, with the on-call escalation table. Adds `partition-missing`.
+- **IRSA:** `deploy/iam/policy.json` and README (SNS, SQS, DLQs, Glue, S3 `GetObject` on the reconciliation bucket).
+- **CI and release:**
+  - `helm-check` renders all four overlays with `test/helm/testdata/values-pipeline.yaml` and runs promtool on the rules; CI installs promtool.
+  - `make helm-access-check` adds the CD-19 access matrix and chart contract tests.
+  - The release deploys with the account values from environment variables instead of `existingSecret`, and waits on all three rollouts.
+- **Fixed:** the metric-naming lint matched `ServiceName:` in a test file.
+- **Fixed:** the api and ingest now initialise platform-events' metrics (`events.InitMetrics`); without it `platform_dlq_depth` and `platform_outbox_pending_events` were never recorded. The api samples queue depth (`SQS_QUEUE_DEPTH_INTERVAL=60s`).
+- **Before the first deployment:**
+  - the go-live gates (LLD §13.4);
+  - D-H2 and the gateway proxy identity (Platform edge);
+  - the OpenBao paths `commercial/<env>/usage-metering` and `…-migrate`;
+  - **still not built** (promised for P8 in the P3 entry): Glue registration of the `usage-events` schemas in CI and the `gateway-usage-q` subscription with raw delivery (`deploy/messaging`). Both are needed before a staging deploy; tracked as B-70.
+
+### Added — P7 reconciliation, trial-usage report, partitions, pruning
+
+- **UM-O2** `POST /api/v1/operator/usage/reconciliation-runs` and **UM-O3** `GET …/reconciliation-runs/:run_id` (§8.11), sysPool, nil-UUID operator routes.
+  - UM-O2 needs `reason`; `provider` `bedrock`, `source_kind` `cur` or `manual`, `month` ended, `source_ref` `s3://<RECON_SOURCE_BUCKET>/<key>` (B-55). `202 {run_id}`; the run executes in the api process within `RECON_RUN_TIMEOUT`.
+  - The run parses the CUR CSV (`RECON_CSV_COLUMNS`, default the layout Finance approved; B-55), maps model ids through `PROVIDER_MODEL_MAP` (exact key, else the longest `prefix*` suffix wildcard; an unmapped id is an `unmapped_model` finding, over threshold), sums the month's `usage_events` by backend and day (statement timeout raised to `RECON_RUN_TIMEOUT`), and writes totals, findings (`RECON_DELTA_PCT` 2 % or `RECON_DELTA_TOKENS` 1,000,000) and the AL-5 entry (`reconciliation.completed`; system actor, no operator id in metadata) in one transaction.
+  - A failure (or a panic) marks the run `failed` with `last_error` (UM-O3 `error`) and writes `reconciliation.failed`; it can be started again with the same source under the same `run_id` (B-57). So can a run still `running` after twice `RECON_RUN_TIMEOUT` (a pod restart interrupted it); at api start such runs are marked failed. Otherwise `409 RUN_EXISTS`.
+  - S3 through `aws-sdk-go-v2/service/s3` (`internal/adapter/outbound/s3source`); `AWS_ENDPOINT_URL` switches to path-style for floci.
+- **UM-O6** `GET /api/v1/operator/usage/reports/trial-usage?month=` (§8.13): JSON, or CSV with `Accept: text/csv`; `404 REPORT_NOT_FOUND` (B-59).
+- **`cmd/jobs`** new jobs:
+  - **`trial-usage-report`** builds the previous month once: one row per trial tenant and the four P-4A metrics (add-on exhaustion over all trial tenants, as HLD P-4A says); skipped while any period of the month is open (`not_closed`, B-61). The report and its AL-5 entry commit together.
+  - **`partition-maintenance`** creates partitions for this month and the next three, drops those past `RAW_USAGE_RETENTION_MONTHS` (13, minimum 4) under a 5 s `lock_timeout`, and logs rows in `usage_events_default` (B-56).
+  - **`outbox-prune`** (8 days) and **`processed-events-prune`** (14 days, the three consumer queues; also `idempotency_records` past 24 h, B-60).
+- **Migration `000005`:** `usage_drop_event_partitions(date)` (SECURITY DEFINER, `usage_system` only, refuses a cut-off later than three months ago), `reconciliation_runs.last_error`, `period_totals.late_tokens` and `trial_profile`, `tenant_metering.last_trial_profile`.
+- **Fixed (close, P5):** the trial part of a converted tenant closes as trial, with its profile, though the post-conversion ENT-I1 read has cleared the tenant's flags; `UsagePeriodClosed.is_trial` follows (B-63). A re-close keeps the late tokens of the last revision once the month's raw rows are dropped (B-62).
+- **Metrics** (B-58): `reconciliation_delta_tokens{provider}` and `reconciliation_over_threshold_findings{provider}` (api gauges, set on the replica that ran the run), `partition_default_rows` (worker gauge).
+- **Config:** `RECON_SOURCE_BUCKET`, `RECON_CSV_COLUMNS`, `PROVIDER_MODEL_MAP`, `RECON_DELTA_PCT`, `RECON_DELTA_TOKENS`, `RECON_RUN_TIMEOUT`, `RAW_USAGE_RETENTION_MONTHS` (`.env-example`).
+- **Swagger** regenerated (UM-O2, UM-O3, UM-O6).
+- **Not in P7:** the CUR columns await Finance (UM-OQ-13). CronJob manifests, alert rules and policies for the new routes come with P8. Rows in the default partition are not moved automatically (B-56).
+
+### Added — P6 tenant, internal and operator APIs; AL-5
+
+- **UM-T1** `GET /api/v1/tenants/:id/usage` and **UM-I1** `GET /api/v1/internal/tenants/:id/usage` (§5.4): the open period's usage, limit (V + Sc), remaining, plan quota and add-on split, status (`QUOTA_WARNING_PCT`), activation per target and ingest freshness.
+  - UM-T1 needs `tenant_owner` or `tenant_admin` in `x-tenant-roles` (membership) and `x-tenant-id == :id`. UM-I1 admits the principals in `INTERNAL_READ_PRINCIPALS` (default Entitlements and Billing), from the last `X-Forwarded-Client-Cert` element.
+  - Both read on the app pool with the path tenant bound. `404 TENANT_NOT_METERED` when the tenant has no open period or no ENT-I1 read yet (B-53). `addon.balance_remaining` is C − A (§8.5).
+  - Every new route, and UM-I2, answers `503 DB_UNAVAILABLE` on a lost database connection (§5.5), 500 otherwise.
+- **Operator routes** (§5.3, §10.4). Every one re-checks `platform_operator` and `x-user-id` before any database access; tenant routes need `x-tenant-id == :id`, the others the nil UUID.
+  - **UM-O1** `GET …/operator/tenants/:id/usage?month=YYYY-MM`: per period, counters and every closed revision with its limits; settlements, corrections and sync state (B-51). `400 INVALID_MONTH`, `404 PERIOD_NOT_FOUND`.
+  - **UM-O4** `POST …/usage/corrections` (§8.12): `Idempotency-Key`, `reason` required. One transaction under the tenant lock inserts the correction, re-closes a closed period (revision + 1, `UsagePeriodClosed`, a `late_reclose` settlement if add-on use rises, reported after commit) and enqueues `commercial.usage.corrected`. A period not closed applies it at its close (B-46). `201 {correction_id, applied_revision}`; `400 CORRECTION_BELOW_ZERO`, `REASON_REQUIRED`, `INVALID_MONTH`, `VALIDATION_FAILED`; `404 PERIOD_NOT_FOUND`; `409 IDEMPOTENCY_KEY_REUSED` (also for the same `correction_id` with a different correction after 24 h). A duplicate answers as the first request, before the below-zero check.
+  - **UM-O5** `POST …/usage/limit-sync`: `Idempotency-Key`, `reason` required. Records a sync request for the worker; `202 {desired_version}` (B-47).
+  - **UM-O7** `GET /api/v1/operator/usage/sync-drift?limit=`: targets whose acknowledged version lags, worst first, on the sysPool.
+  - UM-O4 and UM-O5 replay their stored response for 24 h under a tenant-scoped key; `409 IDEMPOTENCY_KEY_REUSED`.
+- **AL-5 through platform-audit v0.1.2** (§10.6), outbox mode:
+  - `commercial.usage.corrected` (actor the operator, target `{usage_correction, <id>}`) in UM-O4's transaction.
+  - `commercial.cross_tenant_job.ran` (actor `CommercialSystemActor()`, `platform_tenant`) once per run of `period-close`, `period-close-catchup` and `late-usage-reclose` (also a run that aborts early; a failed enqueue fails the job), and once per resync run that requested a re-read (B-48, B-49).
+  - The api runs the drainer on the sysPool. `AUDIT_LOG_BASE_URL` unset: delivery off, entries wait. `AUDIT_SOURCE_SERVICE` and `AUDIT_CALLER_DOMAIN` default to `commercial-usage-metering` and `commercial`. Startup checks enqueue access in api, worker and jobs.
+- **Domain and ports:** `BuildUsageView`, `CorrectionID` (UUID v5), `AuditEntry`; `port.QueryStore`, `port.AuditEnqueuer`; `CloseService.RecloseInTx`. `api_requests_total` at close includes API corrections.
+- **Re-close window:** a snapshot counts only late records ingested before `period_end + LATE_RECORD_REVISION_WINDOW` (`CloseStore.LateWindow`), so an operator correction to an old period does not fold in late records left to reconciliation (B-46).
+- **Swagger** regenerated (the six P6 routes; seven with UM-I2).
+- **Not in P6:** UM-O2, UM-O3 (reconciliation) and UM-O6 (trial-usage report) come with P7. The UM-T1 Valkey cache (§6) is not built (B-50). AuthorizationPolicy and NetworkPolicy for the new routes come in P8.
+
+### Added — P5 period close, add-on settlements, UM-I2
+
+- **`cmd/jobs --job=<name>`** (CronJobs, sysPool, `PG_JOB_STATEMENT_TIMEOUT`; `make run-job JOB=…`). Each job exits non-zero when any tenant failed.
+  - **`period-close`** (§8.6):
+    - Marks ended open periods `closing` with the run id.
+    - Takes the final API sample (§8.2 step 4).
+    - Waits for `gateway-usage-q` to drain, from `PERIOD_CLOSE_INGEST_GRACE` after the boundary for at most `PERIOD_CLOSE_MAX_WAIT`, and records `ingest_complete`.
+    - Refreshes an ENT-I1 read older than `CLOSE_ENT_MAX_AGE`, retrying for up to `CLOSE_ENT_WAIT` (B-40).
+  - **Per-tenant close:** one transaction under the tenant advisory lock (§9.1), with the period and its counters locked.
+    - Inside it: `period_totals` revision 1, a `pending` settlement when N > 0, `UsagePeriodClosed`, and `closed`. Exceeded counters are armed for the `window_reset` restore.
+    - Runs `CLOSE_CONCURRENCY` tenants at a time.
+    - Afterwards ENT-I3 is called for every pending settlement, then every tenant gets a sync request, so the worker renders the new month and emits the restores (§8.6 steps 4–6).
+  - **`period-close-catchup`:** closes periods overdue by `PERIOD_OVERDUE_AFTER` and retries pending settlements with their stored `request_id` (USG-INV-8).
+  - **`late-usage-reclose`** (§9.4): writes revision + 1 for every closed period inside `LATE_RECORD_REVISION_WINDOW` whose total (used + late + corrections) differs from its latest revision. It adds a `late_reclose` settlement for the rise of `addon_consumed`, and a `UsagePeriodClosed` with the new revision. Late records outside the window are counted in `late_records_total{beyond_window="true"}`.
+- **Settlements** (§4.2.6, §18.1.2): a `pending` row is written before the call. A non-retryable 4xx makes it `failed`; anything else stays pending and is retried.
+- **UM-I2** `POST /api/v1/internal/tenants/:id/usage/addon-settlements` (§5.4, §8.7), on the app pool with the path tenant bound for RLS:
+  - **Admission:** only `SETTLEMENT_CALLER_PRINCIPAL`, taken from the last `X-Forwarded-Client-Cert` element.
+  - **Idempotency:** `Idempotency-Key` with a 24-hour replay of a `200` (`idempotency_records`), and `409 IDEMPOTENCY_KEY_REUSED`.
+  - **Errors:** `503 INGEST_BEHIND` above `SETTLEMENT_MAX_INGEST_LAG`, `404 TENANT_NOT_METERED`, `503 ENTITLEMENTS_UNAVAILABLE`, `503 SETTLEMENT_DISABLED` while `FEATURE_ADDON_DRAWDOWN` is off (B-33, the default), `403 CALLER_NOT_ADMITTED`, `400 VALIDATION_FAILED`. Swagger regenerated.
+  - **Settling:** an earlier pending settlement is reported first. N is computed under the tenant lock, and ENT-I3 is called before answering.
+- **Domain:** `ComputeClose` (§8.5 at close and re-close) and the `UsagePeriodClosed` payload (§7.2.4).
+- **Schema:** `000004_close_inputs` adds `tenant_metering.entitlements_read_at` and `ingest_progress`. Ingest records its lag per consumer, throttled to every 5 s, and reports 0 lag on an empty receive.
+- **Restores:** a `window_reset` restore, for a month rollover as for a conversion, waits for evidence from after the reset.
+- **Metrics:**
+  - **Worker:** `periods_overdue`.
+  - **Jobs:** `period_close_duration_seconds`, `addon_settlements_total{kind,outcome}` and `addon_tokens_reported_total{kind}`. How CronJob metrics reach Prometheus is decided in P8.
+- **Not in P5:**
+  - AL-5 `commercial.cross_tenant_job.ran` (§8.6 step 7) comes in P6.
+  - The CronJob manifests come in P8.
+  - `UsagePeriodClosed` stays off in a shared environment until Audit Log confirms the `usage-audit-q` filter there (D-33).
+- **`periods_overdue`** follows `PERIOD_OVERDUE_AFTER` (the worker reads it too).
+- **Review fixes:**
+  - UM-I2 answers `INGEST_BEHIND` while an ended period is not closed, so a pack is never expired before its tokens are reported (B-42).
+  - Failed settlements stay in `S`, so they are never reported twice (B-44).
+  - ENT-I3 gets its own 12 s timeout (`ENTITLEMENTS_DRAWDOWN_TIMEOUT`, B-41).
+  - A month-rollover API restore no longer waits for an ingress ack that never comes (B-37).
+  - A re-close keeps the period's limits (B-45).
+  - Unknown limits are `{}`, not unlimited `null` (B-43).
+  - The ENT-I1 refresh wait is shared per run (B-40).
+  - Beyond-window late records are counted once.
+- **Departures from the LLD:** `docs/lld/rev-0.6-pending.md` B-31 to B-45.
+
+### Added — P4 Entitlements events, limit path, ceiling read-back, API sampling, lifecycle
+
+- **Consumers in the api process** (`internal/adapter/inbound/consumer`; LLD §3, §7.3.2, §7.3.3):
+  - Queues: `entitlement-usage-q`, `tenant-usage-q` and `membership-usage-q`, on platform-events with Glue decoding.
+  - Each event runs once through an inbox per queue (`port.Inbox`, on the sysPool).
+  - Messages that can never be applied go to the DLQ at once. Other failures are retried and forwarded at `SQS_MAX_RECEIVE_COUNT`.
+  - Event types this service doesn't act on are acknowledged.
+  - The queue URLs are required outside dev.
+  - **`TenantEntitlementsChanged`:** requests a sync unless `entitlement_version` is already at the event's version. Both the as-built `tenant_entitlements_changed` type and the LLD's name are accepted.
+  - **Lifecycle:** applied last-writer-wins on the envelope time, and `offboarded` is terminal. `reason` and `export_s3_key` are never read. Billing's `TenantReactivated` is skipped.
+- **Worker** (`cmd/worker`, `make run-worker`): one active replica, elected through a transaction-scoped advisory lock (PgBouncer-safe). Readiness does not depend on holding the lease (§11.6). Its loop:
+  - **ENT-I1 sync** (§8.4 steps 1–3):
+    - Re-reads the effective set, discarding a lower version (TM-1, USG-INV-7).
+    - Stores the read and builds the desired state per target: `gateway_tokens` = V + Sc, `gateway_model_tier`, and `ingress_api` = rps and budget.
+    - Re-evaluates the open counters against the new limits (§8.3). A raised limit makes an exceeded counter restorable.
+    - `404 NOT_FOUND` clears the request and renders nothing. Unavailable, rejected and invalid reads keep the request, with backoff from 1 s to 30 s.
+    - ENT-I1 reads are spaced at `RESYNC_RPS`. A full resync runs every `RESYNC_INTERVAL`.
+  - **Render** (§8.4 steps 4–5, §18.2), behind `FEATURE_LIMIT_RENDER` (default off):
+    - Applies batches of at most `RENDER_BATCH_MAX` to the ingress configuration API (`ratelimitconfig`, the contract Platform edge agreed), with the apply id as `Idempotency-Key`.
+    - Polls the revision until `active_everywhere`, or until `RENDER_ACK_TIMEOUT`.
+    - Acknowledges only rows still holding the hash that was sent. Failures count attempts, with backoff from 2 s to 60 s.
+    - The Gateway allow-list has no configuration API yet (UM-OQ-11). Its rows stay pending and the drift is reported.
+  - **Token-ceiling read-back** (§8.4.1, ENT-D13):
+    - Read-only MGET of `quota:tenant:{id}:llm_token_quota_monthly` in chunks of 500, on the rate-limit Valkey. The `valkey` package's client has no write method (USG-INV-12).
+    - A match acknowledges the row. `lower`, `higher` and `missing` set `mismatch_since`; nothing is ever written.
+    - Runs after each sync, and every `CEILING_CHECK_INTERVAL` for unmatched rows. Frozen and inactive tenants are not checked.
+    - Without `APICOUNT_VALKEY_URL` (the read-only credential is not issued yet), it reports `ceiling_reads_total{outcome="error"}` and raises no mismatch.
+  - **Restores** (§8.4 step 6, USG-INV-5):
+    - `TenantQuotaRestored` is sent once the target acknowledged and the value admits the tenant. For tokens, that means the ceiling read back is above `used`. A `higher` ceiling admits.
+    - The restore is logged in `quota_event_log` and enqueued in one transaction.
+    - Held while `FEATURE_LIMIT_RENDER` is off (§12) and for frozen tenants.
+  - **API sampling** (§8.2): every `API_COUNT_SAMPLE_INTERVAL`, for active tenants with a finite budget. Takes `max(previous, sample)` and evaluates it. A failed read is skipped.
+  - **Removal:** offboarded and purged tenants are removed from the rendered targets (`LimitRenderer.Remove`, behind the flag), and their read-back rows are dropped (§8.9, §15.2).
+- **Lifecycle** (§8.8, §8.9, §15.2):
+  - **Conversion:** `converted_at` is the `TenantConverted` envelope time. With `FEATURE_CONVERSION_RESET=true` (the default), the calendar-month period ends at that moment and moves to `closing` for P5's close job. A `conversion_split` period opens, and exceeded counters become restorable with `window_reset`, sent with `detail: "conversion"`.
+  - **Suspension and reactivation:** suspension freezes the tenant's rows; operator reactivation unfreezes them and requests a sync.
+  - **Offboarding** stops rendering.
+  - **Purge:** one transaction, with a tombstone. Financial records are kept.
+- **Schema:** `000003_sync_requests` adds `tenant_metering.sync_requested_at`.
+- **Metrics (§11.2):**
+  - New: `limit_render_latency_seconds`, `limit_version_drift`, `render_applies_total`, `ceiling_mismatch`, `ceiling_missing_max_age_seconds`, `ceiling_reads_total`, `restores_held` and `api_sample_failures_total`.
+  - `ingest_records_total{source="api_sample"}`.
+- **Alerts:** the PrometheusRule carries `UsageMeteringTokenCeilingMismatch` (`lower` SEV-2, `higher` SEV-3, after `CEILING_MISMATCH_GRACE`) and `UsageMeteringTokenCeilingMissing` (missing for more than 5 min, or more than 10 tenants). The rest of §11.3 comes with P8.
+- **Event contract:** `api/asyncapi.yaml` adds the consumed channels `entitlementUsage`, `tenantUsage` and `membershipUsage`, with open copies of the producers' payloads.
+- **Fixed:** late usage in the trial part of a converted month re-evaluated its counter as exceeded and cleared its `window_reset` restore. The restore belongs to the new window and now survives (domain `EvaluateAt`).
+- **Tooling:** `make ci` now runs `coverage-gate`, the 95 % gate `validate-test.yml` enforces. It was missing before, so P3 was committed at 89.1 %. P4 adds the missing tests (95.3 %).
+- **Departures from the LLD:** listed in `docs/lld/rev-0.6-pending.md`, B-15 to B-27 (revision proposed).
+
+### Added — P3 usage-feed ingest, quota events, outbox
+
+- **Ingest process** (`cmd/ingest`, `make run-ingest`, LLD §8.1): consumes `gateway-usage-q` in batches of up to 10 on the sysPool, one transaction per batch, and deletes messages only after the commit.
+  - Dedupes on `(month, call_id)` (UE-1). Counts tokens into `usage_counters` and evaluates §8.3 in the same transaction.
+  - Only a `closed` period makes a record late (§8.1 step 3, §9.4). A `closing` period still counts, so records in flight during the close watermark reach `used_tenant`.
+  - **DLQ reasons:** `decode`, `content` (USG-INV-10), `future_time_clamp` (timestamp more than `MAX_FUTURE_SKEW` ahead), `payer_missing` (with `INGEST_REQUIRE_PAYER=true`) and `invalid`.
+    - `invalid` includes a `call_id` that is not UUID v4, and a token value above 10¹² per call. The cap keeps the counters from overflowing.
+    - Content fields are looked for at any depth, wrappers and envelopes included.
+  - **Decoder formats:** a single record, `{"records":[…]}`, an array, or a platform-events envelope whose `data` is plain JSON or Glue-framed (HLD §9.3). An envelope's `tenant_id` must match each record's.
+  - Refuses to start without a `RedrivePolicy` on the queue. Periods are resolved in tenant order, so concurrent batches lock `usage_periods` in the same order (§9.1).
+  - Opens the monthly period on first use. An ended open period moves to `closing`, which P5's close job claims.
+  - **Env:** `GATEWAY_USAGE_QUEUE_URL` and `DATABASE_SYSTEM_URL` are required. Optional: `INGEST_WORKERS`, `MAX_FUTURE_SKEW`, `INGEST_REQUIRE_PAYER`, `TASK_CLASS_MAP` and `QUOTA_WARNING_PCT`; a value outside 1..99 falls back to 80, as the evaluation does. Also `FEATURE_QUOTA_EVENTS`.
+- **Quota events** `TenantQuotaWarning` and `TenantQuotaExceeded`, enqueued only for rows inserted into `quota_event_log` (USG-EVT-1).
+- **Outbox** (`internal/adapter/outbound/eventbus`):
+  - Enqueue: `outbox.EnqueueOrdered`, keyed by tenant, with `specversion` `"1"`. Payloads are validated against the schemas before enqueue.
+  - Publish: the api process runs the outbox runner on the sysPool. It publishes to SNS `usage-events` with a Glue codec (registry `usage-events`, schema name = event type).
+  - Config: `SNS_TOPIC_USAGE_EVENTS_ARN` and `GLUE_REGISTRY` are required outside dev. The chart sets `GLUE_REGISTRY`, and the topic ARN comes from `existingSecret`. The api now needs `DATABASE_SYSTEM_URL` too, which adds a `postgres_system` readiness check.
+- **Event contract:** `api/asyncapi.yaml`, with consumers listed as `x-subscribers`, is served at `GET /asyncapi` (§7.5). The schemas in `eventbus/schemas/` are generated by schema-gov (`make extract-schemas`), and floci registers them locally. `TenantQuotaRestored` requires `limit` and `period_start` (HLD §9.4).
+- **Departures from the LLD (revision proposed):**
+  - **Feed consumer:** the feed has its own SQS batch consumer rather than platform-events' consumer, because its format is open (UM-OQ-12) and §8.1 needs one transaction per batch. The DLQ still goes through platform-events' DLQ publisher. A failed batch is left to the queue's own redrive (`maxReceiveCount`) instead of `SQS_MAX_RECEIVE_COUNT` (§7.4).
+  - **Bad records:** one invalid record sends its whole message to the DLQ, not only that record.
+  - **sysPool:** the api's outbox runner uses it, which §3.1 doesn't list.
+  - **Ingest moves periods:** ingest moves an ended open period to `closing` (UP-1); §8.6 step 1 gives that to the close job.
+  - **Env vars:** `INGEST_WORKERS` is new. `TASK_CLASS_MAP` defaults to empty until the AI team publishes its mapping. The outbox env names are the library's (`OUTBOX_POLL_INTERVAL`, not `…_MS`).
+  - **Envelope:** `time` is the enqueue time inside the business transaction, not the commit time (§7.2.1). `user_agent` can end in `/api`.
+  - **Metrics:** a record for a purged tenant is dropped and counted as `ingest_rejected_total{reason="purged_tenant"}`. A failed batch (left for redelivery) has no metric of its own.
+- **Not yet:** Glue registration in CI and the `gateway-usage-q` subscription with raw delivery (`deploy/messaging`) come in P8. Both are needed before a staging deploy of the api and ingest.
+
 ### Added — P2 domain and Entitlements client
 
 - **Domain** (`internal/core/domain`, standard library only):
@@ -32,12 +227,12 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - **Client:** a missing `value` key is invalid, not unlimited. ENT-I1 follows §8.4 step 2 exactly: only 5xx and timeouts are retried, and every other 4xx, including 409 and 429, is a defect. ENT-I3 statuses outside 400/401/403/404/405 are alerted and retried rather than failed. Redirects are never followed. A `201` must carry `tokens_consumed` and the same `request_id`. Tenant ids must be UUIDs.
   - **Timestamps:** `DBTime` gives microsecond precision for stored moments and request ids, so a conversion-split id is the same before and after storage.
 - **The metric outcome `invalid`** (an ENT-I1 `200` breaking the contract, or an untrustworthy ENT-I3 `201`) is not in the LLD §11.2 outcome list; an LLD revision is proposed.
-- **LLD gap, decision needed:** Entitlements' as-built ENT-I1 `state` is `active, trial, grace_period, suspended, offboarded, provisioning`; both LLDs say `active | read_only | suspended`. The interim mapping:
+- **LLD gap, resolved 1 Dec 2026** (Entitlements reply, EC-4: their code set is the contract, `read_only` is never emitted, and `grace_period` and `provisioning` keep full access). The mapping below stands, and `read_only` is still accepted while HLD v0.73 names it. Entitlements' as-built ENT-I1 `state` is `active, trial, grace_period, suspended, offboarded, provisioning`; both LLDs say `active | read_only | suspended`. The interim mapping:
   - `trial` and `provisioning` are active;
   - `grace_period` renders normally (past-due tenants keep access, HLD CD-42, CD-53);
   - `suspended` is frozen;
   - `offboarded` is not rendered.
-- **Found by the contract test:** internal routes on Entitlements `main` never bind the tenant GUC, so ENT-I3 always fails and ENT-I1 reports every tenant unknown on a Valkey miss. Reported to Entitlements (`docs/contract-findings/2026-11-30-entitlements.md`); this service is not adapted to it.
+- **Found by the contract test:** internal routes on Entitlements `main` never bind the tenant GUC, so ENT-I3 always fails and ENT-I1 reports every tenant unknown on a Valkey miss. Reported to Entitlements (`docs/contract-findings/2026-11-30-entitlements.md`); this service is not adapted to it. **Fixed in Entitlements PR #28** (open on 1 Dec 2026). Entitlements reports our contract test passing 4 of 4 against it; we re-run it against their `main` once #28 merges. **Re-tested on `e574af6` (1 Dec 2026): 4 of 4 pass**, including with an empty Valkey.
 
 ### Added — P1 schema, RLS and migrations
 

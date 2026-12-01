@@ -1,48 +1,274 @@
-# Base values. Environment files override (values-dev/-staging/-prod.yaml).
-# Resources and replicas: LLD §13.1, §13.2. Workloads are added phase by
-# phase: api and the migrate hook now; ingest, worker, CronJobs, PDB, HPA,
-# NetworkPolicy, AuthorizationPolicy, ServiceMonitor and PrometheusRule later (P8).
+# Base values (production shape). Environment files override
+# (values-dev/-staging/-prod.yaml). LLD §10, §11, §13.
 
 image:
   repository: ghcr.io/bcbp-solutions-fzc-llc/commercial-usage-metering
-  tag: ""
+  tag: ""            # CI sets the version; falls back to appVersion
   pullPolicy: IfNotPresent
 
-# Secret holding DATABASE_URL, DATABASE_SYSTEM_URL, DATABASE_MIGRATE_URL, …
-# (ExternalSecret from OpenBao, LLD §10.5; it must exist before an upgrade's
-# pre-upgrade migrate hook runs).
+serviceAccount:
+  # IRSA role (deploy/iam/README.md): SQS, SNS, Glue and the reconciliation
+  # bucket. Required in staging and prod (usage.validate); the deploy
+  # pipeline sets it.
+  annotations: {}
+
+# ── Secrets (LLD §10.5) ──────────────────────────────────────────────────
+# OpenBao through External Secrets Operator. One Secret for the processes
+# (each reads only its own keys, below) and one for the migrate hook (the
+# schema owner's DSN never reaches an app pod). The account-specific queue
+# URLs and topic ARN live in OpenBao next to the credentials.
+externalSecret:
+  enabled: true
+  secretStoreName: openbao
+  secretStoreKind: ClusterSecretStore
+  secretPath: commercial/usage-metering
+  migrateSecretPath: commercial/usage-metering-migrate
+  refreshInterval: 1h
+  # optionalSecretKeys present in OpenBao for this environment (dev: the
+  # x-service-token). A key listed here but absent fails the sync.
+  optionalKeys: []
+# A pre-provisioned Secret instead (no ExternalSecret rendered).
 existingSecret: ""
 
-serviceAccount:
-  annotations: {}
+secretKeys:
+  api:
+    - DATABASE_URL
+    - DATABASE_SYSTEM_URL
+    - SNS_TOPIC_USAGE_EVENTS_ARN
+    - ENTITLEMENT_USAGE_QUEUE_URL
+    - TENANT_USAGE_QUEUE_URL
+    - MEMBERSHIP_USAGE_QUEUE_URL
+  ingest:
+    - DATABASE_SYSTEM_URL
+    - GATEWAY_USAGE_QUEUE_URL
+  worker:
+    - DATABASE_SYSTEM_URL
+    - APICOUNT_VALKEY_URL          # rate-limit Valkey, read-only ACL user (§18.3)
+  jobs:
+    - DATABASE_SYSTEM_URL
+    - APICOUNT_VALKEY_URL
+    - GATEWAY_USAGE_QUEUE_URL      # the close's watermark (§8.6)
+  migrate:
+    - DATABASE_MIGRATE_URL
+# Interim x-service-token for Entitlements (dev only, D-4); absent elsewhere.
+# Only the processes that call Entitlements reference it.
+optionalSecretKeys:
+  api: [ENTITLEMENTS_SERVICE_TOKEN]
+  ingest: []
+  worker: [ENTITLEMENTS_SERVICE_TOKEN]
+  jobs: [ENTITLEMENTS_SERVICE_TOKEN]
 
 mesh:
   # Every pod runs with an Istio sidecar outside dev (UM-OQ-3, LLD §10.1).
   inject: true
 
+istio:
+  trustDomain: cluster.local
+  peerAuthentication:
+    enabled: true
+  authorizationPolicy:
+    enabled: true
+  # The Envoy Gateway's identity. D-H2 (HLD §17.11) is open: the HLD names
+  # envoy-gateway-system, Billing's chart uses gateway. Set per cluster.
+  gatewayPrincipal: cluster.local/ns/envoy-gateway-system/sa/envoy-gateway
+  # Entitlements' API and reconciler pods share this identity (UM-I2 from
+  # addon-expiry; UM-I1). INTERNAL_READ_PRINCIPALS and
+  # SETTLEMENT_CALLER_PRINCIPAL narrow it in the app.
+  entitlementsPrincipal: cluster.local/ns/commercial/sa/commercial-entitlements
+  # Billing: UM-I1 (GET) only.
+  billingPrincipal: cluster.local/ns/billing/sa/commercial-billing
+
+# ── Workloads (LLD §13.1, §13.2) ─────────────────────────────────────────
 api:
   replicas: 2
   terminationGracePeriodSeconds: 45
+  preStopSleepSeconds: 5
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    minAvailable: 1
   resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 500m
-      memory: 256Mi
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  # api-only settings.
+  env:
+    INTERNAL_READ_PRINCIPALS: cluster.local/ns/commercial/sa/commercial-entitlements,cluster.local/ns/billing/sa/commercial-billing
+    SETTLEMENT_CALLER_PRINCIPAL: cluster.local/ns/commercial/sa/commercial-entitlements
+    # platform_queue_depth / platform_dlq_depth for the envelope consumers'
+    # queues (UsageMeteringDLQNotEmpty); 0 turns the sampler off.
+    SQS_QUEUE_DEPTH_INTERVAL: 60s
+
+ingest:
+  replicas: 2
+  terminationGracePeriodSeconds: 45
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    # prometheusAdapter: HPA on commercial_usage_metering_ingest_lag_seconds
+    # (external metric through prometheus-adapter); keda: a KEDA ScaledObject
+    # on gateway-usage-q's visible messages (LLD §13.1: KEDA if the platform
+    # runs it).
+    mode: prometheusAdapter
+    targetLagSeconds: 30
+    keda:
+      queueURL: ""              # gateway-usage-q (required with mode: keda)
+      queueLength: "500"        # visible messages per replica
+      awsRegion: ap-south-1
+      identityOwner: operator   # KEDA's own IRSA role reads the queue depth
+  pdb:
+    minAvailable: 1
+  resources:
+    requests: { cpu: 200m, memory: 192Mi }
+    limits: { cpu: "1", memory: 384Mi }
+  env: {}
+
+worker:
+  # Two replicas, one active (advisory-lock leader election, LLD §3).
+  replicas: 2
+  terminationGracePeriodSeconds: 45
+  pdb:
+    minAvailable: 1
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  env: {}
+
+# CronJobs (LLD §13.1): cmd/jobs --job=<name>, UTC, never overlapping.
+cronjobs:
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  resources:
+    requests: { cpu: 200m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  env: {}
+  jobs:
+    period-close:           { schedule: "0 0 1 * *",  activeDeadlineSeconds: 3300 }
+    period-close-catchup:   { schedule: "5 * * * *",  activeDeadlineSeconds: 3000 }
+    late-usage-reclose:     { schedule: "20 3 * * *", activeDeadlineSeconds: 3000 }
+    partition-maintenance:  { schedule: "0 1 * * *",  activeDeadlineSeconds: 900 }
+    trial-usage-report:     { schedule: "0 5 * * *",  activeDeadlineSeconds: 1800 }
+    outbox-prune:           { schedule: "0 2 * * *",  activeDeadlineSeconds: 900 }
+    processed-events-prune: { schedule: "30 2 * * *", activeDeadlineSeconds: 900 }
 
 # Schema migration hook (LLD §4.4). Jobs resources: LLD §13.2.
 migrate:
   enabled: true
   backoffLimit: 1
   activeDeadlineSeconds: 900
+  existingSecret: ""   # externalSecret disabled: a Secret with DATABASE_MIGRATE_URL
   resources:
-    requests:
-      cpu: 200m
-      memory: 256Mi
-    limits:
-      cpu: "1"
-      memory: 512Mi
+    requests: { cpu: 200m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+
+# ── Network (LLD §10.2) ──────────────────────────────────────────────────
+networkPolicy:
+  enabled: true
+  gatewayNamespace: envoy-gateway-system   # D-H2, see istio.gatewayPrincipal
+  monitoringNamespace: monitoring
+  observabilityNamespace: observability    # OTel collector (4317), Pushgateway (9091)
+  istioNamespace: istio-system             # istiod (15012)
+  entitlementsNamespace: commercial
+  # Ingress to UM-I2 / UM-I1: Entitlements' API and reconciler pods.
+  entitlementsPodNames:
+    - commercial-entitlements
+    - commercial-entitlements-reconciler
+  billingNamespace: billing
+  billingPodName: commercial-billing
+  # Egress to AL-5 only: the one IAM service this service calls (USG-INV-11).
+  auditLogNamespace: iam
+  auditLogPodName: iam-audit-log
+  # RDS and PgBouncer. Required in staging and prod (usage.validate).
+  postgresCIDRs: []
+  postgresPort: 5432
+  pgbouncerPort: 6432
+  # The rate-limit Valkey (read-only user; API counters and the ENT-D13
+  # ceiling, §18.3): its addresses. Empty: any destination on the port.
+  valkeyCIDRs: []
+  valkeyPort: 6379
+  # AWS VPC interface endpoints (SNS, SQS, Glue, S3, STS) on private
+  # addresses, which the public HTTPS rule excludes.
+  awsEndpointCIDRs: []
+  # Configuration APIs (§18.2; UM-OQ-11 / PE-3 open): the worker's only
+  # extra egress, added when the base URLs are set.
+  configAPIs: []
+  #  - namespace: platform-edge
+  #    podLabels: { app.kubernetes.io/name: ratelimit-config-api }
+  #    port: 8080
+
+# ── Edge (LLD §13.1; operator routes on the platform JWT provider, UM-b) ─
+gateway:
+  enabled: true
+  parentRef:
+    name: platform-gateway
+    namespace: envoy-gateway-system   # D-H2
+    sectionName: https
+  hostnames: []
+  # Tenant route (UM-T1). Matched exactly, so the other services under
+  # /api/v1/tenants/ keep their own routes.
+  tenant:
+    corsOrigins: []
+    routes:
+      - { id: UM-T1, method: GET, path: "/api/v1/tenants/:id/usage" }
+  operator:
+    jwt:
+      provider: platform     # AuthZ JWT_OPERATOR_PAYLOAD_KEY (OP-G3)
+      issuer: ""
+      jwksURI: ""
+    # UM-O1 to UM-O7 (LLD §5.3; AuthZ OP-G4). Platform edge publishes the
+    # gateway catalogue (OP-G2, UM-OQ-9).
+    routes:
+      - { id: UM-O1, method: GET,  path: "/api/v1/operator/tenants/:id/usage" }
+      - { id: UM-O2, method: POST, path: "/api/v1/operator/usage/reconciliation-runs" }
+      - { id: UM-O3, method: GET,  path: "/api/v1/operator/usage/reconciliation-runs/:run_id" }
+      - { id: UM-O4, method: POST, path: "/api/v1/operator/tenants/:id/usage/corrections" }
+      - { id: UM-O5, method: POST, path: "/api/v1/operator/tenants/:id/usage/limit-sync" }
+      - { id: UM-O6, method: GET,  path: "/api/v1/operator/usage/reports/trial-usage" }
+      - { id: UM-O7, method: GET,  path: "/api/v1/operator/usage/sync-drift" }
+
+# ── Observability (LLD §11) ──────────────────────────────────────────────
+metrics:
+  # plaintext: Prometheus outside the mesh; the metrics port alone is
+  # PERMISSIVE (it serves /metrics only, and the NetworkPolicy admits only
+  # the monitoring namespace). mesh: Prometheus has a sidecar; STRICT on
+  # every port and its namespace is matched by the AuthorizationPolicy.
+  scrapeMode: plaintext
+
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  additionalLabels: {}
+
+prometheusRule:
+  enabled: true
+  additionalLabels: {}
+  # CEILING_MISMATCH_GRACE (LLD §8.4.1 step 4, §12).
+  ceilingMismatchGrace: 2m
+  # UsageMeteringFeedSilent compares our ingest with Gateway traffic, a metric
+  # the AI team owns and has not named yet. The alert renders only with a
+  # PromQL expression here that is > 0 while the Gateway serves LLM calls.
+  gatewayTrafficExpr: ""
 
 env:
   APP_ENV: prod
+  HTTP_PORT: "8080"
+  METRICS_PORT: "9090"
+  AWS_REGION: ap-south-1
+  GLUE_REGISTRY: usage-events
+  ENTITLEMENTS_BASE_URL: http://commercial-entitlements.commercial.svc.cluster.local:8080
+  AUDIT_LOG_BASE_URL: http://iam-audit-log.iam.svc.cluster.local:8080
+  OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector.observability.svc.cluster.local:4317
+  PUSHGATEWAY_URL: http://pushgateway.observability.svc.cluster.local:9091
+  # Must equal Entitlements' value (LLD §8.8, P-6).
+  FEATURE_CONVERSION_RESET: "true"
+  # Off until their go-live gates (LLD §13.4).
+  FEATURE_ADDON_DRAWDOWN: "false"
+  FEATURE_LIMIT_RENDER: "false"
+  APICOUNT_SOURCE: valkey_ent_d13
+  RECON_SOURCE_BUCKET: ""

@@ -31,6 +31,9 @@ import (
 const (
 	DefaultBaseURL = "http://commercial-entitlements.commercial.svc:8080"
 	DefaultTimeout = 2 * time.Second
+	// DefaultDrawdownTimeout bounds ENT-I3: Entitlements recomputes the tenant
+	// (an IAM call, 10 s timeout) before it answers 201 (B-41).
+	DefaultDrawdownTimeout = 12 * time.Second
 
 	limitKeyTokens = "llm_token_quota_monthly"
 	limitKeyBudget = "api_request_budget_monthly"
@@ -58,19 +61,23 @@ type Observer func(route, outcome string)
 
 // Config configures the client.
 type Config struct {
-	BaseURL      string        // ENTITLEMENTS_BASE_URL
-	Timeout      time.Duration // ENTITLEMENTS_TIMEOUT
-	ServiceToken string        // ENTITLEMENTS_SERVICE_TOKEN: dev only (D-4)
-	Observe      Observer      // optional
-	Transport    http.RoundTripper
+	BaseURL string        // ENTITLEMENTS_BASE_URL
+	Timeout time.Duration // ENTITLEMENTS_TIMEOUT (ENT-I1)
+	// DrawdownTimeout is ENTITLEMENTS_DRAWDOWN_TIMEOUT (ENT-I3).
+	DrawdownTimeout time.Duration
+	ServiceToken    string   // ENTITLEMENTS_SERVICE_TOKEN: dev only (D-4)
+	Observe         Observer // optional
+	Transport       http.RoundTripper
 }
 
 // Client implements port.EntitlementsClient.
 type Client struct {
-	base    *url.URL
-	token   string
-	http    *http.Client
-	observe Observer
+	base      *url.URL
+	token     string
+	http      *http.Client
+	observe   Observer
+	timeout   time.Duration
+	ddTimeout time.Duration
 }
 
 var _ port.EntitlementsClient = (*Client)(nil)
@@ -89,6 +96,10 @@ func New(cfg Config) (*Client, error) {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
+	ddTimeout := cfg.DrawdownTimeout
+	if ddTimeout <= 0 {
+		ddTimeout = DefaultDrawdownTimeout
+	}
 	rt := cfg.Transport
 	if rt == nil {
 		rt = http.DefaultTransport
@@ -98,10 +109,12 @@ func New(cfg Config) (*Client, error) {
 		observe = func(string, string) {}
 	}
 	return &Client{
-		base:  base,
-		token: cfg.ServiceToken,
+		base:      base,
+		token:     cfg.ServiceToken,
+		timeout:   timeout,
+		ddTimeout: ddTimeout,
 		http: &http.Client{
-			Timeout:   timeout,
+			// Per call, by route (do): ENT-I1 short, ENT-I3 longer.
 			Transport: traceTransport{rt},
 			// Never follow a redirect: a 3xx would turn the ENT-I3 POST into a
 			// GET and carry x-service-token to another host. A 3xx is answered
@@ -288,6 +301,12 @@ func (c *Client) do(ctx context.Context, route, method, path, tenantID, idemKey 
 		}
 		body = bytes.NewReader(b)
 	}
+	limit := c.timeout
+	if route == RouteENTI3 {
+		limit = c.ddTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	req, err := http.NewRequestWithContext(context.WithValue(ctx, spanRouteKey{}, method+" "+route), method, c.base.String()+path, body)
 	if err != nil {
 		return fmt.Errorf("entitlementsclient: build request: %w", err)

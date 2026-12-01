@@ -110,7 +110,7 @@ Each phase ends with `make ci` green, with the `invariant-reviewer` and `docs-co
 - `UsagePeriodClosed` to Billing (§7.2.4), checked against Billing's consumer contract.
 
 **P6 — APIs, operator routes and audit.**
-- UM-T1, UM-I1 and UM-O1 to UM-O7 (§5.3 to §5.5, §17):
+- UM-T1, UM-I1, UM-O1, UM-O4, UM-O5 and UM-O7 (§5.3 to §5.5, §17); UM-O2, UM-O3 and UM-O6 go with P7, next to the jobs that produce their data:
   - re-check `platform_operator`, since `x-tenant-roles` is comma-joined;
   - require `reason` on UM-O2, UM-O4 and UM-O5;
   - `405 METHOD_NOT_ALLOWED` and `404 ROUTE_NOT_FOUND`.
@@ -121,10 +121,10 @@ Each phase ends with `make ci` green, with the `invariant-reviewer` and `docs-co
 - Swagger.
 
 **P7 — Reconciliation and reports.**
-- UM-O2 reconciliation (§8.11):
+- UM-O2 reconciliation and UM-O3 (its run and findings) (§8.11):
   - CUR CSV parsing; `source_kind`; `PROVIDER_MODEL_MAP`;
   - `unmapped_model` findings; FN-1 thresholds of 2 % or 1,000,000 tokens.
-- The `trial-usage-report` job (§8.13), plus partition maintenance and the prune jobs (§13.1).
+- The `trial-usage-report` job and UM-O6 (§8.13), plus partition maintenance and the prune jobs (§13.1).
 
 **P8 — Deploy and observability.**
 - The full Helm chart (§13): Deployments, HPA, PDBs, CronJobs, ExternalSecrets (§10.5), and the NetworkPolicy and Istio AuthorizationPolicy from §10.2.

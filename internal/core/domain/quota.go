@@ -60,19 +60,22 @@ type Evaluation struct {
 	Events  []QuotaEvent
 }
 
-// atLeastFourFifths reports used ≥ 0.8·limit exactly, without overflow.
-func atLeastFourFifths(used, limit int64) bool {
-	hiU, loU := bits.Mul64(uint64(used), 5)
-	hiL, loL := bits.Mul64(uint64(limit), 4)
+// DefaultWarningPct is QUOTA_WARNING_PCT's default (LLD §12).
+const DefaultWarningPct = 80
+
+// atLeastPct reports used ≥ pct% of limit exactly, without overflow.
+func atLeastPct(used, limit, pct int64) bool {
+	hiU, loU := bits.Mul64(uint64(used), 100)
+	hiL, loL := bits.Mul64(uint64(limit), uint64(pct))
 	return hiU > hiL || (hiU == hiL && loU >= loL)
 }
 
 // band is the state used puts a counter in against a finite limit.
-func band(used, limit int64) QuotaState {
+func band(used, limit, warnPct int64) QuotaState {
 	switch {
 	case used >= limit:
 		return QuotaExceeded
-	case atLeastFourFifths(used, limit):
+	case atLeastPct(used, limit, warnPct):
 		return QuotaWarned
 	}
 	return QuotaNone
@@ -117,6 +120,18 @@ func crossing(target QuotaState, limit, used int64) []QuotaEvent {
 //   - Lowered (also from unlimited): the new band, with its own event for the
 //     new limit only (Exceeded, or Warning).
 func Evaluate(prev CounterState, used int64, limit *int64) Evaluation {
+	return EvaluateAt(prev, used, limit, DefaultWarningPct)
+}
+
+// EvaluateAt is Evaluate with the warning threshold in percent
+// (QUOTA_WARNING_PCT, 1..99; anything else uses the default).
+func EvaluateAt(prev CounterState, used int64, limit *int64, warnPct int) Evaluation {
+	if warnPct < 1 || warnPct > 99 {
+		warnPct = DefaultWarningPct
+	}
+	if prev.State == "" {
+		prev.State = QuotaNone // a counter's default (LLD §4.2.4)
+	}
 	next := prev
 	next.Evaluated = true
 	next.EvaluatedLimit = limit
@@ -129,8 +144,11 @@ func Evaluate(prev CounterState, used int64, limit *int64) Evaluation {
 		return Evaluation{Counter: next}
 	}
 	l := *limit
-	target := band(used, l)
-	if target == QuotaExceeded {
+	target := band(used, l, int64(warnPct))
+	if target == QuotaExceeded && prev.RestoreCause != RestoreWindowReset {
+		// Exceeded again under the same window: a limit_raised restore is
+		// void. A window_reset restore (conversion, §8.8) belongs to the new
+		// window and survives late usage of the ended one.
 		next.RestorePending, next.RestoreCause = false, ""
 	}
 	old := prev.EvaluatedLimit

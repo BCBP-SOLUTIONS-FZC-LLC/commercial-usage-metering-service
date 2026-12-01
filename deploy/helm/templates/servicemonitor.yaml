@@ -1,0 +1,25 @@
+{{- if .Values.serviceMonitor.enabled }}
+# LLD §11.2: the api, ingest and worker metrics ports (9090), through the
+# Services labelled usage.commercial/metrics. The CronJobs push to the
+# Pushgateway instead (a Job pod lives too briefly to be scraped).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "usage.name" . }}
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "usage.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      usage.commercial/metrics: "true"
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+{{- end }}

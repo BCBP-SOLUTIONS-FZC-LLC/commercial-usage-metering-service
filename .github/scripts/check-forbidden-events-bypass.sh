@@ -10,6 +10,8 @@ cd "$(dirname "$0")/../.."
 
 fail=0
 ALLOWED_RE='^cmd/(server|ingest|worker|jobs)/main\.go$'
+# The usage-feed batch consumer receives SQS itself (LLD §8.1): SQS only.
+FEED_SQS='internal/adapter/inbound/feed/consumer.go'
 
 # SNS SDK import.
 while IFS= read -r f; do
@@ -22,6 +24,7 @@ done < <(grep -rlE '"github\.com/aws/aws-sdk-go-v2/service/sns(/[a-z0-9]+)?"' --
 # SQS SDK import.
 while IFS= read -r f; do
   [[ "$f" =~ $ALLOWED_RE ]] && continue
+  [[ "$f" == "$FEED_SQS" ]] && continue
   [[ "$f" == *"_test.go" ]] && continue
   echo "::error file=$f::aws-sdk-go-v2/service/sqs imported outside cmd/{server,ingest,worker,jobs}/main.go. Consume via platform-events SQS handler registered in a cmd/*/main.go."
   fail=1

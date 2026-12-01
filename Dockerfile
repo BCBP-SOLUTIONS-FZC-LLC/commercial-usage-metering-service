@@ -28,14 +28,20 @@ RUN --mount=type=secret,id=go_private_token \
 
 COPY --link . .
 
-# Binaries are added phase by phase (LLD §3): server and migrate now;
-# ingest, worker and jobs as their phases land.
+# Binaries (LLD §3): server, migrate, ingest, worker and jobs.
 RUN CGO_ENABLED=0 GOOS=linux \
     SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH} \
     go build -trimpath \
       -ldflags="-s -w -X main.buildVersion=${BUILD_VERSION}" \
       -o bin/server ./cmd/server && \
-    go build -trimpath -ldflags="-s -w" -o bin/migrate ./cmd/migrate
+    go build -trimpath -ldflags="-s -w" -o bin/migrate ./cmd/migrate && \
+    go build -trimpath \
+      -ldflags="-s -w -X main.buildVersion=${BUILD_VERSION}" \
+      -o bin/ingest ./cmd/ingest && \
+    go build -trimpath \
+      -ldflags="-s -w -X main.buildVersion=${BUILD_VERSION}" \
+      -o bin/worker ./cmd/worker && \
+    go build -trimpath -ldflags="-s -w" -o bin/jobs ./cmd/jobs
 
 # Debian bookworm's current CA bundle for the runtime image. The pinned
 # distroless static-debian12 image ships ca-certificates 20250419~deb12u1;
@@ -60,6 +66,9 @@ LABEL org.opencontainers.image.title="commercial-usage-metering" \
 
 COPY --from=builder /build/bin/server /server
 COPY --from=builder /build/bin/migrate /migrate
+COPY --from=builder /build/bin/ingest /ingest
+COPY --from=builder /build/bin/worker /worker
+COPY --from=builder /build/bin/jobs /jobs
 # Patched CA bundle (deb12u2) over distroless's deb12u1 — see the certs stage.
 COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 

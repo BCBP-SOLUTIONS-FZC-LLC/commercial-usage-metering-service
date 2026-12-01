@@ -6,8 +6,8 @@
 #   upstream topics model-gateway-usage (proposed, LD-104), entitlement-events,
 #                   iam-tenant-events, iam-membership-events — created here so the
 #                   subscriptions exist locally; in AWS they belong to their owners.
-# The Glue registry `usage-events` and its schemas arrive with the first
-# produced event (phase P3).
+#   Glue registry   usage-events with one schema per produced event, named
+#                   after the event type (the codec resolves them by name).
 set -euo pipefail
 
 REGION="${FLOCI_DEFAULT_REGION:-ap-south-1}"
@@ -38,4 +38,23 @@ subscribe entitlement-usage-q entitlement-events
 subscribe tenant-usage-q      iam-tenant-events
 subscribe membership-usage-q  iam-membership-events
 
-echo "floci: usage-metering topics and queues ready"
+# Glue registry usage-events: the schema name is the event type; the files
+# are mounted from internal/adapter/outbound/eventbus/schemas.
+SCHEMAS=/etc/floci/init/schemas
+aws_ glue create-registry --registry-name usage-events >/dev/null 2>&1 || true
+register() { # file event-type
+  local def
+  # Compact JSON, as the codec looks the version up by exact definition.
+  def=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "$SCHEMAS/$1") \
+    || { echo "floci: cannot compact $1 (python3 needed)" >&2; exit 1; }
+  aws_ glue create-schema --registry-id RegistryName=usage-events --schema-name "$2" \
+    --data-format JSON --compatibility BACKWARD --schema-definition "$def" >/dev/null 2>&1 \
+  || aws_ glue register-schema-version --schema-id RegistryName=usage-events,SchemaName="$2" \
+       --schema-definition "$def" >/dev/null
+}
+register tenant_quota_warning.json  TenantQuotaWarning
+register tenant_quota_exceeded.json TenantQuotaExceeded
+register tenant_quota_restored.json TenantQuotaRestored
+register usage_period_closed.json   UsagePeriodClosed
+
+echo "floci: usage-metering topics, queues and Glue schemas ready"

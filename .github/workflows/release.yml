@@ -256,7 +256,7 @@ jobs:
       - name: Verify KUBECONFIG_B64 is configured
         run: |
           if [ -z "${{ secrets.KUBECONFIG_B64 }}" ]; then
-            echo "::error::KUBECONFIG_B64 secret is not set. Configure the kubeconfig for the production cluster before tagging releases. The deploy runbook arrives with the full chart (phase P8)."
+            echo "::error::KUBECONFIG_B64 secret is not set. Configure the kubeconfig for the production cluster before tagging releases (deploy/iam/README.md, LLD §13.4 go-live gates)."
             exit 1
           fi
 
@@ -269,20 +269,46 @@ jobs:
         uses: azure/setup-helm@v5.0.1
 
       # Deploy the just-published image via Helm so the gate is never a no-op.
-      # The pod needs DATABASE_URL and the other secrets from existingSecret
-      # (ExternalSecret from OpenBao, LLD §10.5; the chart's ExternalSecret lands
-      # in P8). No release is cut before P8.
+      # Secrets come from OpenBao through the chart's ExternalSecrets (LLD
+      # §10.5). The account values come from the production environment's
+      # variables; the chart refuses to render prod without the IRSA role and
+      # the Postgres CIDRs (deploy/iam/README.md). CIDR lists are
+      # comma-separated; each entry must be a CIDR or the step fails.
       - name: Deploy with Helm
+        env:
+          NAMESPACE: ${{ vars.K8S_NAMESPACE || 'commercial' }}
+          IMAGE_TAG: ${{ needs.docker.outputs.version }}
+          IRSA_ROLE_ARN: ${{ vars.USAGE_METERING_IRSA_ROLE_ARN }}
+          POSTGRES_CIDRS: ${{ vars.USAGE_METERING_POSTGRES_CIDRS }}
+          AWS_ENDPOINT_CIDRS: ${{ vars.USAGE_METERING_AWS_ENDPOINT_CIDRS }}
+          VALKEY_CIDRS: ${{ vars.USAGE_METERING_VALKEY_CIDRS }}
         run: |
+          set -euo pipefail
+          missing=0
+          for v in IRSA_ROLE_ARN POSTGRES_CIDRS; do
+            [ -n "${!v}" ] || { echo "::error::${v} is empty: set the USAGE_METERING_* variable in the production environment."; missing=1; }
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          values="${RUNNER_TEMP}/pipeline-values.json"
+          jq -n \
+            --arg tag "${IMAGE_TAG}" \
+            --arg role "${IRSA_ROLE_ARN}" \
+            --arg pg "${POSTGRES_CIDRS}" \
+            --arg aws "${AWS_ENDPOINT_CIDRS}" \
+            --arg valkey "${VALKEY_CIDRS}" '
+            def cidrs: [split(",")[] | gsub("\\s"; "") | select(length > 0)
+              | if test("^(([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}|[0-9A-Fa-f:]+/[0-9]{1,3})$") then .
+                else error("not a CIDR: \(.)") end];
+            {
+              image: {tag: $tag},
+              serviceAccount: {annotations: {"eks.amazonaws.com/role-arn": $role}},
+              networkPolicy: {postgresCIDRs: ($pg | cidrs), awsEndpointCIDRs: ($aws | cidrs), valkeyCIDRs: ($valkey | cidrs)}
+            }' > "${values}"
           helm upgrade commercial-usage-metering ./deploy/helm \
-            --install \
-            --wait \
-            --timeout=5m \
-            --namespace="${{ vars.K8S_NAMESPACE || 'commercial' }}" \
+            --install --atomic --wait --timeout=10m \
+            --namespace="${NAMESPACE}" \
             -f deploy/helm/values-prod.yaml \
-            --set existingSecret="${{ vars.USAGE_METERING_SECRET_NAME || 'commercial-usage-metering' }}" \
-            --set image.tag="${{ needs.docker.outputs.version }}" \
-            --atomic
+            -f "${values}"
 
       # Verify the running image digest matches what was signed and published.
       - name: Verify deployed image digest
@@ -306,9 +332,11 @@ jobs:
 
       - name: Wait for rollout
         run: |
-          kubectl rollout status deployment/commercial-usage-metering-api \
-            --namespace="${{ vars.K8S_NAMESPACE || 'commercial' }}" \
-            --timeout=5m
+          for d in api ingest worker; do
+            kubectl rollout status "deployment/commercial-usage-metering-${d}" \
+              --namespace="${{ vars.K8S_NAMESPACE || 'commercial' }}" \
+              --timeout=5m
+          done
 
       - name: Health gate — error rate < 1% for 2 minutes
         run: |

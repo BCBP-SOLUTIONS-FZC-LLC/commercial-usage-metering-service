@@ -1,0 +1,24 @@
+{{- if and .Values.mesh.inject .Values.istio.peerAuthentication.enabled }}
+# LLD §10.1: mTLS only into every pod of the service. UM-I1 and UM-I2 read
+# the caller from the last X-Forwarded-Client-Cert element, which the sidecar
+# appends from the verified client certificate; STRICT refuses a plaintext
+# request that could carry its own header.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: {{ include "usage.name" . }}
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "usage.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  mtls:
+    mode: STRICT
+  {{- if eq .Values.metrics.scrapeMode "plaintext" }}
+  portLevelMtls:
+    "9090":
+      mode: PERMISSIVE
+  {{- end }}
+{{- end }}

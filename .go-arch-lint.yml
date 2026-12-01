@@ -7,7 +7,7 @@
 # always allowed; a new external import needs a `vendors` entry and a `canUse`.
 #
 # Components are added as their phases land (P1 postgres + syspool, P2 entitlementsclient + metrics,
-# P3 consumer and eventbus, P4 valkey and ratelimitconfig, …).
+# P3 feed and eventbus, P4 consumer, valkey and ratelimitconfig, …).
 version: 3
 workdir: .
 
@@ -44,6 +44,14 @@ vendors:
     in: github.com/prometheus/client_golang/**
   uuid:
     in: github.com/google/uuid
+  aws:
+    in:
+      - github.com/aws/aws-sdk-go-v2
+      - github.com/aws/aws-sdk-go-v2/**
+  jsonschema:
+    in: github.com/santhosh-tekuri/jsonschema/v6
+  redis:
+    in: github.com/redis/go-redis/v9
   swagger:
     in:
       - github.com/swaggo/files
@@ -63,10 +71,37 @@ components:
     in:
       - internal/adapter/inbound/http
 
+  # The usage-feed batch consumer (LLD §8.1): the one adapter that receives
+  # from SQS itself, because the feed is not a platform-events envelope stream
+  # and a batch is one transaction.
+  inbound_feed:
+    in: internal/adapter/inbound/feed
+
+  # The api process's low-volume consumers (LLD §7.3.2, §7.3.3): platform-events
+  # handlers that apply each event once through port.Inbox.
+  inbound_consumer:
+    in: internal/adapter/inbound/consumer
+
+  # Environment readers for the composition roots; standard library only.
+  envx:
+    in: internal/envx
+
   adapters_outbound:
     in:
       - internal/adapter/outbound/postgres
       - internal/adapter/outbound/entitlementsclient
+      - internal/adapter/outbound/ratelimitconfig
+      - internal/adapter/outbound/s3source
+
+  # Read-only rate-limit Valkey readers (LLD §8.2, §8.4.1, §18.3): the only
+  # package that may use go-redis, and only MGET (USG-INV-12).
+  valkey_reader:
+    in: internal/adapter/outbound/valkey
+
+  # The transactional event publisher and the Glue codec (LLD §7.2, §7.4).
+  # It joins the postgres adapter's transaction, so it may import it.
+  eventbus:
+    in: internal/adapter/outbound/eventbus
 
   # Tier 3 metrics (commercial_usage_metering_*, LLD §11.2). Recorders are
   # injected into adapters by cmd/*, so no adapter imports this package.
@@ -85,10 +120,17 @@ components:
   docs_swagger:
     in: docs/swagger
 
+  # The embedded event contract (api/asyncapi.yaml).
+  apispec:
+    in: api
+
   cmd:
     in:
       - cmd/server
       - cmd/migrate
+      - cmd/ingest
+      - cmd/worker
+      - cmd/jobs
 
 deps:
   # domain has no entry: it may import no component and no vendor, only the
@@ -108,6 +150,7 @@ deps:
       - service
       - port
       - domain
+      - apispec
     canUse:
       - gin
       - gincommon
@@ -124,8 +167,13 @@ deps:
       - platformaudit
       - gincommon
       - uuid
+      - aws
+      - jsonschema
 
   observability:
+    mayDependOn:
+      - domain
+      - port
     canUse:
       - gincommon
       - prometheus
@@ -135,6 +183,38 @@ deps:
       - adapters_outbound
     canUse:
       - pgcommon
+
+  eventbus:
+    mayDependOn:
+      - adapters_outbound
+      - port
+      - domain
+    canUse:
+      - platformevents
+      - aws
+      - jsonschema
+      - uuid
+
+  inbound_consumer:
+    mayDependOn:
+      - port
+      - domain
+    canUse:
+      - platformevents
+
+  valkey_reader:
+    mayDependOn:
+      - port
+      - domain
+    canUse:
+      - redis
+
+  inbound_feed:
+    mayDependOn:
+      - service
+      - domain
+    canUse:
+      - aws
 
   docs_swagger:
     canUse:
@@ -147,10 +227,19 @@ deps:
       - service
       - adapters_inbound
       - adapters_outbound
+      - eventbus
       - pg_system
       - observability
+      - inbound_feed
+      - inbound_consumer
+      - valkey_reader
+      - envx
       - docs_swagger
     canUse:
       - gin
       - gincommon
       - pgcommon
+      - platformevents
+      - platformaudit
+      - aws
+      - redis

@@ -1,0 +1,52 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PublishUsageEvents",
+      "Effect": "Allow",
+      "Action": ["sns:Publish", "sns:GetTopicAttributes"],
+      "Resource": ["${usage_events_topic_arn}"]
+    },
+    {
+      "Sid": "ConsumeQueues",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:DeleteMessageBatch",
+        "sqs:GetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:ChangeMessageVisibility"
+      ],
+      "Resource": [
+        "${gateway_usage_queue_arn}",
+        "${entitlement_usage_queue_arn}",
+        "${tenant_usage_queue_arn}",
+        "${membership_usage_queue_arn}"
+      ]
+    },
+    {
+      "Sid": "ForwardToDeadLetterQueues",
+      "Effect": "Allow",
+      "Action": ["sqs:SendMessage", "sqs:GetQueueAttributes", "sqs:GetQueueUrl"],
+      "Resource": [
+        "${gateway_usage_queue_dlq_arn}",
+        "${entitlement_usage_queue_dlq_arn}",
+        "${tenant_usage_queue_dlq_arn}",
+        "${membership_usage_queue_dlq_arn}"
+      ]
+    },
+    {
+      "Sid": "GlueSchemaRegistryReadOnly",
+      "Effect": "Allow",
+      "Action": ["glue:GetRegistry", "glue:GetSchema", "glue:GetSchemaVersion", "glue:GetSchemaByDefinition"],
+      "Resource": ["${usage_registry_arn}", "${usage_schema_arn_prefix}/*"]
+    },
+    {
+      "Sid": "ReadReconciliationExports",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::${recon_bucket}/*"]
+    }
+  ]
+}

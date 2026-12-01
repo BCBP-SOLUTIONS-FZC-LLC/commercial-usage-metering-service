@@ -7,16 +7,18 @@ type EntitlementState string
 
 // Entitlement states.
 //
-// Entitlements' as-built enum (domain/entitlement.go on main 75e8bbf) differs
-// from both LLDs: it emits active, trial, grace_period (past_due and
-// cancelled), suspended, offboarded and provisioning, and never read_only.
-// The mapping below is this service's interim reading, pending confirmation
-// (raised with Entitlements and the Commercial TL):
-//   - trial, provisioning → active (rendered);
-//   - grace_period → rendered normally, like read_only (CD-42, CD-53:
-//     past-due tenants keep access; a cancelled tenant's Gateway limit is
-//     unchanged, §8.4 step 3);
-//   - offboarded → not rendered (§8.9).
+// The contract is Entitlements' code set, confirmed in their reply of
+// 1 Dec 2026 (EC-4, Entitlements LLD 1.42, PR #28): active, trial,
+// grace_period (past_due and cancelled), suspended, offboarded and
+// provisioning. read_only is never emitted. state changes no limit.
+//   - trial, provisioning → active (rendered; full access);
+//   - grace_period → rendered normally (full access, CD-42, CD-53; a
+//     cancelled tenant's Gateway limit is unchanged, §8.4 step 3);
+//   - suspended → frozen; offboarded → not rendered (§8.9).
+//
+// read_only is still accepted and renders normally because HLD v0.73 (§5)
+// still names the set active | read_only | suspended; it goes when the HLD
+// is aligned (docs/lld/rev-0.6-pending.md R-5).
 const (
 	EntitlementActive      EntitlementState = "active"
 	EntitlementReadOnly    EntitlementState = "read_only"    // LLD name; renders normally (§8.4 step 3)

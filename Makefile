@@ -30,6 +30,16 @@ TEST_HELM_PKGS     := ./test/helm/...
 # White-box (package-internal) tests included in unit runs.
 TEST_INTERNAL_PKGS := ./cmd/server/... \
                       ./cmd/migrate/... \
+                      ./cmd/ingest/... \
+                      ./cmd/worker/... \
+                      ./cmd/jobs/... \
+                      ./internal/adapter/inbound/consumer/... \
+                      ./internal/adapter/outbound/valkey/... \
+                      ./internal/adapter/outbound/ratelimitconfig/... \
+                      ./internal/adapter/outbound/s3source/... \
+                      ./internal/envx/... \
+                      ./internal/adapter/inbound/feed/... \
+                      ./internal/adapter/outbound/eventbus/... \
                       ./internal/adapter/outbound/postgres/... \
                       ./internal/adapter/outbound/entitlementsclient/... \
                       ./internal/adapter/outbound/metrics/... \
@@ -116,11 +126,14 @@ help:
 	@echo "  make test-smoke          - CI-only image gate: startup-check"
 	@echo "  make race                - all tests with -race flag"
 	@echo "  make run                 - run the server locally (go run)"
+	@echo "  make run-ingest          - run the ingest process locally (ports 8081/9091)"
+	@echo "  make run-worker          - run the worker locally (ports 8082/9092)"
+	@echo "  make run-job JOB=<name>  - run one CronJob (period-close, period-close-catchup, late-usage-reclose, trial-usage-report, partition-maintenance, outbox-prune, processed-events-prune)"
 	@echo "  make migrate             - apply migrations to DATABASE_MIGRATE_URL"
-	@echo "  make build               - compile server and migrate to bin/"
+	@echo "  make build               - compile server, migrate, ingest, worker and jobs to bin/"
 	@echo "  make cover               - coverage HTML report"
 	@echo "  make cover-func          - coverage summary by function"
-	@echo "  make ci                  - tidy + fmt-check + vet + lint + arch-lint + check-metrics + test-ci + build"
+	@echo "  make ci                  - tidy + fmt-check + vet + lint + arch-lint + check-metrics + invariant-checks + test-ci + coverage-gate + build"
 	@echo "  make helm-check          - helm lint + template (3 value combos) + kubeconform"
 	@echo "  make docker-up           - start local infra: postgres + pgbouncer + valkey + floci"
 	@echo "  make docker-down         - stop local containers"
@@ -129,6 +142,7 @@ help:
 	@echo "  make trivy               - build the image and Trivy-scan it like CI (CRITICAL/HIGH/UNKNOWN, fixed only)"
 	@echo "  make check-metrics       - validate metric names, labels, suffixes, and tier compliance"
 	@echo "  make metrics-lint        - metric naming + registry lint (.github/scripts/metricslint.sh)"
+	@echo "  make metrics-registry    - regenerate docs/observability/metric-registry.md"
 	@echo "  make extract-schemas     - derive internal/adapter/outbound/eventbus/schemas/*.json from api/asyncapi.yaml"
 	@echo "  make swag                - regenerate docs/swagger/ from handler annotations"
 	@echo "  make swag-check          - fail if Swagger regeneration would change docs/swagger/ (CI drift gate)"
@@ -202,12 +216,16 @@ lint:
 	$(GO) tool golangci-lint run --build-tags=$(ALL_TEST_TAGS) ./...
 
 # metrics-lint: metric naming and registry lint over
-# internal/adapter/outbound/metrics/ (same script CI runs). The written
-# inventory (docs/observability/metric-registry.md, LLD §11.2) and a /metrics
-# scrape arrive with the observability phase (P8).
+# internal/adapter/outbound/metrics/ (same script CI runs), and the written
+# inventory docs/observability/metric-registry.md (LLD §11.2) must be current.
 .PHONY: metrics-lint
 metrics-lint:
 	bash .github/scripts/metricslint.sh
+
+# metrics-registry: regenerate docs/observability/metric-registry.md (commit it).
+.PHONY: metrics-registry
+metrics-registry:
+	python3 .github/scripts/metric-registry-doc.py
 
 # check-metrics: validate metric names, labels, suffixes, and tier compliance.
 .PHONY: check-metrics
@@ -332,6 +350,21 @@ run:
 	@-lsof -ti :$${HTTP_PORT:-8080} | xargs kill -9 2>/dev/null; true
 	bash -c 'set -a && source .env && set +a && BUILD_VERSION=$(BUILD_VERSION) $(GO) run ./cmd/server'
 
+# run-job: one CronJob locally, e.g. `make run-job JOB=period-close`.
+.PHONY: run-job
+run-job:
+	bash -c 'set -a && source .env && set +a && $(GO) run ./cmd/jobs --job=$(JOB)'
+
+# run-worker: the worker beside `make run` (ports 8082/9092); one is active.
+.PHONY: run-worker
+run-worker:
+	bash -c 'set -a && source .env && set +a && HTTP_PORT=8082 METRICS_PORT=9092 BUILD_VERSION=$(BUILD_VERSION) $(GO) run ./cmd/worker'
+
+# run-ingest: the ingest process beside `make run` (its own health and metrics ports).
+.PHONY: run-ingest
+run-ingest:
+	bash -c 'set -a && source .env && set +a && HTTP_PORT=8081 METRICS_PORT=9091 BUILD_VERSION=$(BUILD_VERSION) $(GO) run ./cmd/ingest'
+
 # migrate: apply the library schemas and domain migrations to the database in
 # DATABASE_MIGRATE_URL (usage_migrate, direct Postgres; see .env-example).
 .PHONY: migrate
@@ -348,6 +381,9 @@ build:
 	@mkdir -p bin
 	$(GO) build -ldflags "-X main.buildVersion=$(BUILD_VERSION)" -o bin/server ./cmd/server
 	$(GO) build -ldflags "-s -w" -o bin/migrate ./cmd/migrate
+	$(GO) build -ldflags "-X main.buildVersion=$(BUILD_VERSION)" -o bin/ingest ./cmd/ingest
+	$(GO) build -ldflags "-X main.buildVersion=$(BUILD_VERSION)" -o bin/worker ./cmd/worker
+	$(GO) build -ldflags "-s -w" -o bin/jobs ./cmd/jobs
 	@echo "Verifying library packages compile..."
 	$(GO) build ./internal/...
 
@@ -377,7 +413,13 @@ docker-build:
 # -----------------------------
 
 .PHONY: ci
-ci: tidy fmt-check vet lint arch-lint check-metrics invariant-checks test-ci build
+ci: tidy fmt-check vet lint arch-lint check-metrics invariant-checks test-ci coverage-gate build
+
+# coverage-gate: the 95 % statement gate validate-test.yml enforces, run
+# locally too so a phase cannot pass `make ci` below it.
+.PHONY: coverage-gate
+coverage-gate:
+	@GITHUB_OUTPUT=/dev/null bash .github/scripts/coverage-gate.sh
 
 # helm-check: lint, render 3 values combos, and kubeconform-validate the chart.
 # Mirrors what validate-quality.yml runs in CI.

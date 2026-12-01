@@ -1,0 +1,44 @@
+{{- /*
+LLD §13.1: the tenant route (UM-T1) and the operator routes (UM-O1 to UM-O7)
+on the platform gateway, one exact match per route and method. The internal
+routes (UM-I1, UM-I2) are in-cluster only and have no route here.
+*/ -}}
+{{- if .Values.gateway.enabled }}
+{{- $g := .Values.gateway }}
+{{- $name := include "usage.name" . }}
+{{- range $kind := list "tenant" "operator" }}
+{{- $routes := (index $g $kind).routes }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}-{{ $kind }}
+  labels:
+    {{- include "usage.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $kind }}-route
+spec:
+  parentRefs:
+    - name: {{ $g.parentRef.name }}
+      namespace: {{ $g.parentRef.namespace }}
+      sectionName: {{ $g.parentRef.sectionName }}
+  {{- with $g.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - matches:
+        {{- range $routes }}
+        # {{ .id }}
+        - path: { type: RegularExpression, value: {{ printf "^%s$" (regexReplaceAll ":[a-z_]+" .path "[^/]+") | quote }} }
+          method: {{ .method }}
+        {{- if and (eq $kind "tenant") $g.tenant.corsOrigins }}
+        # {{ .id }} CORS preflight (answered by the gateway's SecurityPolicy).
+        - path: { type: RegularExpression, value: {{ printf "^%s$" (regexReplaceAll ":[a-z_]+" .path "[^/]+") | quote }} }
+          method: OPTIONS
+        {{- end }}
+        {{- end }}
+      backendRefs:
+        - name: {{ $name }}
+          port: 8080
+{{- end }}
+{{- end }}
