@@ -36,6 +36,7 @@ type IngestService struct {
 	ids   port.IDGenerator
 	obs   IngestObserver
 	cfg   IngestConfig
+	quota quotaEvaluator
 }
 
 // NewIngestService wires the service.
@@ -43,10 +44,9 @@ func NewIngestService(tx port.TxRunner, store port.IngestStore, pub port.EventPu
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if cfg.WarningPct <= 0 || cfg.WarningPct >= 100 { // the same 1..99 rule as EvaluateAt
-		cfg.WarningPct = domain.DefaultWarningPct
-	}
-	return &IngestService{tx: tx, store: store, pub: pub, ids: ids, obs: obs, cfg: cfg}
+	cfg.WarningPct = warnPctOrDefault(cfg.WarningPct)
+	return &IngestService{tx: tx, store: store, pub: pub, ids: ids, obs: obs, cfg: cfg,
+		quota: quotaEvaluator{store: store, pub: pub, ids: ids, warnPct: cfg.WarningPct, events: cfg.QuotaEvents}}
 }
 
 // IngestResult summarises one batch.
@@ -205,38 +205,18 @@ func (s *IngestService) evaluate(ctx context.Context, c port.CounterRow, tc port
 	if !tc.LimitKnown || tc.State == domain.MeteringOffboarded {
 		return nil
 	}
-	var limit *int64
-	if tc.TokenQuota != nil {
-		covered, err := s.store.CoveredAddonTokens(ctx, c.Key.TenantID, c.Key.PeriodStart)
-		if err != nil {
-			return fmt.Errorf("covered add-on tokens: %w", err)
-		}
-		l := *tc.TokenQuota + covered // L = V + Sc (§8.5)
-		limit = &l
+	limit, err := tokenLimit(ctx, s.store, tc.TokenQuota, c.Key)
+	if err != nil {
+		return err
 	}
-	ev := domain.EvaluateAt(c.State, c.UsedTenant, limit, s.cfg.WarningPct)
-	if err := s.store.SaveCounterState(ctx, c.Key, ev.Counter); err != nil {
-		return fmt.Errorf("save counter state: %w", err)
+	evs, err := s.quota.evaluate(ctx, c.Key, c.State, c.UsedTenant, limit, p, tc.Plan)
+	if err != nil {
+		return err
 	}
-	if !s.cfg.QuotaEvents {
-		return nil
-	}
-	for _, qe := range ev.Events {
-		id := s.ids.NewEventID()
-		isNew, err := s.store.LogQuotaEvent(ctx, c.Key, qe, id)
-		if err != nil {
-			return fmt.Errorf("log quota event: %w", err)
-		}
-		if !isNew {
-			continue // already emitted for this limit (USG-EVT-1)
-		}
-		event := domain.QuotaThresholdEvent(c.Key.TenantID, c.Key.Resource, qe, s.cfg.WarningPct, p, tc.Plan)
-		if err := s.pub.Enqueue(ctx, id, event); err != nil {
-			return fmt.Errorf("enqueue %s: %w", event.Type, err)
-		}
+	for _, e := range evs {
 		res.Events++
-		typ, resource := event.Type, c.Key.Resource
-		*obs = append(*obs, func() { s.obs.QuotaEvent(typ, resource) })
+		e := e
+		*obs = append(*obs, func() { s.obs.QuotaEvent(e.Type, e.Resource) })
 	}
 	return nil
 }

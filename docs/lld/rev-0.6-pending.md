@@ -10,6 +10,7 @@ Each row names its source: the CHANGELOG entry, or a reply in `docs/contract-fin
 |---|---|---|---|
 | R-1 | §18.6 | Replace "Audit Log on `usage-audit-q` (all four types already filtered, HLD §9.1.1)" with "Audit Log on `usage-audit-q`, filtered to the three quota types (`EventType IN [TenantQuotaWarning, TenantQuotaExceeded, TenantQuotaRestored]`, Audit Log D-33)" | Audit Log reply, 1 Dec 2026 (`2026-12-01-audit-log-reply.md`) |
 | R-2 | §13.4 | Add to the `UsagePeriodClosed` gate: "Audit Log has set the `usage-audit-q` filter (D-33) in that environment and confirmed it" | Same |
+| R-6 | §7.1, §7.4 | The `entitlement-usage-q` SNS filter must match the wire type: `{"EventType":["tenant_entitlements_changed"]}`. A filter on `TenantEntitlementsChanged` (the LLD's name) would drop every message, leaving only the 15-minute resync | P4 contract check; Entitlements `domain/event.go:15` |
 | R-3 | §7.2.5 or §18.6 | A new `usage-events` type that should be audited is handed off to Audit Log before it is published; they map it and widen the filter in the same release. A type that should not be audited needs nothing | Same |
 | R-4 | §5.4, §8.4, §8.5, §18.1.1, §18.8 | ENT-I1 `state` is Entitlements' code set: `active, trial, grace_period, suspended, offboarded, provisioning`; `read_only` is never emitted; `state` changes no limit. Rendering: `active`, `trial`, `provisioning`, `grace_period` render; `suspended` is frozen; `offboarded` is not rendered. Replaces B-6 | Entitlements reply, 1 Dec 2026 (`2026-12-01-entitlements-reply.md`), Entitlements LLD 1.42 |
 | R-5 | — (HLD) | **HLD v0.73 §5 still says `active \| read_only \| suspended`** (lines ~164, ~450, enum ~755), and the HLD wins over both LLDs. Needs an HLD revision from the Commercial TL. Until then this service also accepts `read_only` | Same |
@@ -26,9 +27,29 @@ Each row names its source: the CHANGELOG entry, or a reply in `docs/contract-fin
 | B-6 | §5.4, §8.4, §8.5 | Superseded by R-4 | P2 |
 | B-7 | §8.1, §7.4 | The feed has its own SQS batch consumer; a failed batch is left to the queue's own redrive (`maxReceiveCount`), not `SQS_MAX_RECEIVE_COUNT` | P3 |
 | B-8 | §7.3.1 | Envelope forms accepted (plain or Glue-framed `data`; the envelope `tenant_id` must match every record); one invalid record sends its whole message to the DLQ | P3 |
-| B-9 | §3.1 | The api's outbox runner uses the sysPool | P3 |
+| B-9 | §3.1, §4.3 | The api's outbox runner and its consumers (the inbox claims `processed_events`, which only `usage_system` writes) use the sysPool | P3, P4 |
 | B-10 | §8.6 step 1 | Ingest moves an ended open period to `closing` (UP-1) | P3 |
 | B-11 | §12 | `INGEST_WORKERS` added; `TASK_CLASS_MAP` defaults to empty; the outbox env names are the library's (`OUTBOX_POLL_INTERVAL`) | P3 |
 | B-12 | §7.2.1 | Envelope `time` is the enqueue time inside the business transaction; `user_agent` can end in `/api` | P3 |
 | B-13 | §11.2 | `ingest_rejected_total{reason="purged_tenant"}`; a failed batch has no metric of its own | P3 |
 | B-14 | §7.5 | Consumers are listed as `x-subscribers`; the consumed channels arrive with P4 | P3 |
+| B-15 | §4.2.1, §4.2.7, §7.3.2 | The sync request is `tenant_metering.sync_requested_at` (000003), not a `limit_sync_state` marker: a sync-state row needs a desired value, which exists only after the ENT-I1 read | P4 |
+| B-16 | §4.2.8 | A `TenantQuotaRestored` to an unlimited limit is logged with `limit_value` 0 | P4 |
+| B-17 | §8.4 step 5, §9.5 | On a leader change, applies left `submitted` are marked `superseded` and their rows sent again (idempotent upsert), instead of re-polling by `remote_revision` | P4 |
+| B-18 | §8.4, §11.2 | `limit_render_latency_seconds` runs from `desired_at` (when the desired value last changed), not from the event's `computed_at` | P4 |
+| B-19 | §8.4 step 1 | `RESYNC_RPS` spaces every ENT-I1 read of the worker. The resync picks tenants whose `tenant_metering` row hasn't changed in `RESYNC_INTERVAL` | P4 |
+| B-20 | §8.3, §8.8 | A `window_reset` restore survives a later "exceeded" evaluation of the ended period (late trial-part usage); a `limit_raised` one does not | P4 |
+| B-21 | §15.2 | The purge keeps a rendered target's `limit_sync_state` rows that may have reached an enforcement point, until the worker has removed the tenant there | P4 |
+| B-22 | §8.4 step 6, §8.8 | A restore's headroom is judged against the open period's `used`; its `period_start` is the open period's. For the conversion that is the `conversion_split` period | P4 |
+| B-23 | §7.3.2, §18.1.3 | `TenantEntitlementsChanged` arrives with type `tenant_entitlements_changed` (Entitlements' as-built name); both spellings are accepted. See R-6 for the filter | P4 |
+| B-24 | §12 | `CEILING_UNLIMITED_SENTINEL` defaults to `unlimited`, the value Entitlements writes (`domain.QuotaCeilingUnlimited`, UM-OQ-14) | P4 |
+| B-25 | §8.2, §8.8 | The ingress API counter is per calendar month, so after a conversion the paid part's API counter starts at the month's sample, not at zero | P4 |
+| B-26 | §12 | The consumer queue URLs are required outside dev; removal from an enforcement point needs `FEATURE_LIMIT_RENDER`; the read-back rows of offboarded tenants are dropped either way | P4 |
+| B-27 | §7.3.3 | Every lifecycle event is applied at its envelope `time`: `TenantSuspended.source` and `suspended_at` are not read; `TenantReactivated` without `source` is treated as operator | P4 |
+| B-28 | §8.4 step 6, §8.4.1 step 6 | A restore is held while a sync of the tenant is pending; a conversion's `window_reset` restore needs a ceiling read back (tokens), or an ingress ack and an API sample (API requests), taken after `converted_at` | P4 review |
+| B-29 | §8.4 step 1 | A sync request keeps the later of its times, so one arriving during a sync is not cleared by it. A failing tenant's request moves to the end of its backoff, and one pass of sync requests is bounded (10 s) | P4 review |
+| B-30 | §8.4 step 3 | No `gateway_model_tier` desired value is written when ENT-I1 has no `model_tier` (no default is rendered, USG-INV-6) | P4 review |
+
+## Known limits (no LLD change proposed)
+
+- Usage that ingest counted between the conversion moment and the processing of `TenantConverted` stays in the trial part's counter. It is seconds of usage, and the paid part's ceiling is Entitlements' (ENT-D13e).

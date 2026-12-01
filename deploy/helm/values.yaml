@@ -1,7 +1,8 @@
 # Base values. Environment files override (values-dev/-staging/-prod.yaml).
 # Resources and replicas: LLD §13.1, §13.2. Workloads are added phase by
 # phase: api and the migrate hook now; ingest, worker, CronJobs, PDB, HPA,
-# NetworkPolicy, AuthorizationPolicy, ServiceMonitor and PrometheusRule later (P8).
+# NetworkPolicy, AuthorizationPolicy and ServiceMonitor later (P8). The
+# PrometheusRule carries the token-ceiling alerts (P4); the rest come in P8.
 
 image:
   repository: ghcr.io/bcbp-solutions-fzc-llc/commercial-usage-metering
@@ -9,8 +10,9 @@ image:
   pullPolicy: IfNotPresent
 
 # Secret holding DATABASE_URL, DATABASE_SYSTEM_URL, DATABASE_MIGRATE_URL and
-# SNS_TOPIC_USAGE_EVENTS_ARN (account-specific; the api refuses to start
-# outside dev without it, LLD §12), …
+# the account-specific SNS_TOPIC_USAGE_EVENTS_ARN, ENTITLEMENT_USAGE_QUEUE_URL,
+# TENANT_USAGE_QUEUE_URL and MEMBERSHIP_USAGE_QUEUE_URL (the api refuses to
+# start outside dev without them, LLD §12), …
 # (ExternalSecret from OpenBao, LLD §10.5; it must exist before an upgrade's
 # pre-upgrade migrate hook runs).
 existingSecret: ""
@@ -45,6 +47,12 @@ migrate:
     limits:
       cpu: "1"
       memory: 512Mi
+
+prometheusRule:
+  enabled: true
+  additionalLabels: {}
+  # CEILING_MISMATCH_GRACE (LLD §8.4.1 step 4, §12).
+  ceilingMismatchGrace: 2m
 
 env:
   APP_ENV: prod

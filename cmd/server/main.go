@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/gin-gonic/gin"
 
 	httpadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/inbound/http"
@@ -49,6 +51,10 @@ func main() {
 	validateRequiredEnv()
 	if missing := producerMissing(appEnv); len(missing) > 0 {
 		fmt.Fprintf(os.Stderr, "startup aborted: producer env vars not set: %s\n", strings.Join(missing, ", "))
+		os.Exit(1)
+	}
+	if missing := consumerMissing(appEnv); len(missing) > 0 {
+		fmt.Fprintf(os.Stderr, "startup aborted: consumer queue URLs not set: %s\n", strings.Join(missing, ", "))
 		os.Exit(1)
 	}
 	if !isDevLikeAppEnv(appEnv) {
@@ -122,6 +128,24 @@ func main() {
 		}
 	}()
 
+	// The low-volume consumers (LLD §3, §7.3.2, §7.3.3), on the sysPool.
+	awsCfg, err := awsconfig.LoadDefaultConfig(context.Background(), awsconfig.WithRegion(envOr("AWS_REGION", "ap-south-1")))
+	if err != nil {
+		log.Error("load AWS config", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+	var sqsOpts []func(*sqs.Options)
+	if ep := os.Getenv("AWS_ENDPOINT_URL"); ep != "" {
+		sqsOpts = append(sqsOpts, func(o *sqs.Options) { o.BaseEndpoint = &ep })
+	}
+	consumerCtx, stopConsumers := context.WithCancel(context.Background())
+	defer stopConsumers()
+	consumers, err := startConsumers(consumerCtx, sysPool, sqs.NewFromConfig(awsCfg, sqsOpts...), log)
+	if err != nil {
+		log.Error("consumers", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig: cfg,
 		Readiness: map[string]httpadapter.Pinger{
@@ -178,6 +202,12 @@ func main() {
 	if err := metricsServer.Shutdown(ctx); err != nil {
 		log.Error("metrics shutdown error", map[string]interface{}{"error": err.Error()})
 	}
+	for _, c := range consumers { // in-flight messages finish or are redelivered
+		if err := c.Stop(); err != nil {
+			log.Error("consumer stop error", map[string]interface{}{"error": err.Error()})
+		}
+	}
+	stopConsumers()
 	if err := runner.Stop(); err != nil { // flushes what it claimed
 		log.Error("outbox runner stop error", map[string]interface{}{"error": err.Error()})
 	}

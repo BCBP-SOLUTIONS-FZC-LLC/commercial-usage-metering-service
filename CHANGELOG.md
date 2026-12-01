@@ -6,6 +6,54 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ## [Unreleased]
 
+### Added — P4 Entitlements events, limit path, ceiling read-back, API sampling, lifecycle
+
+- **Consumers in the api process** (`internal/adapter/inbound/consumer`; LLD §3, §7.3.2, §7.3.3):
+  - Queues: `entitlement-usage-q`, `tenant-usage-q` and `membership-usage-q`, on platform-events with Glue decoding.
+  - Each event runs once through an inbox per queue (`port.Inbox`, on the sysPool).
+  - Messages that can never be applied go to the DLQ at once. Other failures are retried and forwarded at `SQS_MAX_RECEIVE_COUNT`.
+  - Event types this service doesn't act on are acknowledged.
+  - The queue URLs are required outside dev.
+  - **`TenantEntitlementsChanged`:** requests a sync unless `entitlement_version` is already at the event's version. Both the as-built `tenant_entitlements_changed` type and the LLD's name are accepted.
+  - **Lifecycle:** applied last-writer-wins on the envelope time, and `offboarded` is terminal. `reason` and `export_s3_key` are never read. Billing's `TenantReactivated` is skipped.
+- **Worker** (`cmd/worker`, `make run-worker`): one active replica, elected through a transaction-scoped advisory lock (PgBouncer-safe). Readiness does not depend on holding the lease (§11.6). Its loop:
+  - **ENT-I1 sync** (§8.4 steps 1–3):
+    - Re-reads the effective set, discarding a lower version (TM-1, USG-INV-7).
+    - Stores the read and builds the desired state per target: `gateway_tokens` = V + Sc, `gateway_model_tier`, and `ingress_api` = rps and budget.
+    - Re-evaluates the open counters against the new limits (§8.3). A raised limit makes an exceeded counter restorable.
+    - `404 NOT_FOUND` clears the request and renders nothing. Unavailable, rejected and invalid reads keep the request, with backoff from 1 s to 30 s.
+    - ENT-I1 reads are spaced at `RESYNC_RPS`. A full resync runs every `RESYNC_INTERVAL`.
+  - **Render** (§8.4 steps 4–5, §18.2), behind `FEATURE_LIMIT_RENDER` (default off):
+    - Applies batches of at most `RENDER_BATCH_MAX` to the ingress configuration API (`ratelimitconfig`, the contract Platform edge agreed), with the apply id as `Idempotency-Key`.
+    - Polls the revision until `active_everywhere`, or until `RENDER_ACK_TIMEOUT`.
+    - Acknowledges only rows still holding the hash that was sent. Failures count attempts, with backoff from 2 s to 60 s.
+    - The Gateway allow-list has no configuration API yet (UM-OQ-11). Its rows stay pending and the drift is reported.
+  - **Token-ceiling read-back** (§8.4.1, ENT-D13):
+    - Read-only MGET of `quota:tenant:{id}:llm_token_quota_monthly` in chunks of 500, on the rate-limit Valkey. The `valkey` package's client has no write method (USG-INV-12).
+    - A match acknowledges the row. `lower`, `higher` and `missing` set `mismatch_since`; nothing is ever written.
+    - Runs after each sync, and every `CEILING_CHECK_INTERVAL` for unmatched rows. Frozen and inactive tenants are not checked.
+    - Without `APICOUNT_VALKEY_URL` (the read-only credential is not issued yet), it reports `ceiling_reads_total{outcome="error"}` and raises no mismatch.
+  - **Restores** (§8.4 step 6, USG-INV-5):
+    - `TenantQuotaRestored` is sent once the target acknowledged and the value admits the tenant. For tokens, that means the ceiling read back is above `used`. A `higher` ceiling admits.
+    - The restore is logged in `quota_event_log` and enqueued in one transaction.
+    - Held while `FEATURE_LIMIT_RENDER` is off (§12) and for frozen tenants.
+  - **API sampling** (§8.2): every `API_COUNT_SAMPLE_INTERVAL`, for active tenants with a finite budget. Takes `max(previous, sample)` and evaluates it. A failed read is skipped.
+  - **Removal:** offboarded and purged tenants are removed from the rendered targets (`LimitRenderer.Remove`, behind the flag), and their read-back rows are dropped (§8.9, §15.2).
+- **Lifecycle** (§8.8, §8.9, §15.2):
+  - **Conversion:** `converted_at` is the `TenantConverted` envelope time. With `FEATURE_CONVERSION_RESET=true` (the default), the calendar-month period ends at that moment and moves to `closing` for P5's close job. A `conversion_split` period opens, and exceeded counters become restorable with `window_reset`, sent with `detail: "conversion"`.
+  - **Suspension and reactivation:** suspension freezes the tenant's rows; operator reactivation unfreezes them and requests a sync.
+  - **Offboarding** stops rendering.
+  - **Purge:** one transaction, with a tombstone. Financial records are kept.
+- **Schema:** `000003_sync_requests` adds `tenant_metering.sync_requested_at`.
+- **Metrics (§11.2):**
+  - New: `limit_render_latency_seconds`, `limit_version_drift`, `render_applies_total`, `ceiling_mismatch`, `ceiling_missing_max_age_seconds`, `ceiling_reads_total`, `restores_held` and `api_sample_failures_total`.
+  - `ingest_records_total{source="api_sample"}`.
+- **Alerts:** the PrometheusRule carries `UsageMeteringTokenCeilingMismatch` (`lower` SEV-2, `higher` SEV-3, after `CEILING_MISMATCH_GRACE`) and `UsageMeteringTokenCeilingMissing` (missing for more than 5 min, or more than 10 tenants). The rest of §11.3 comes with P8.
+- **Event contract:** `api/asyncapi.yaml` adds the consumed channels `entitlementUsage`, `tenantUsage` and `membershipUsage`, with open copies of the producers' payloads.
+- **Fixed:** late usage in the trial part of a converted month re-evaluated its counter as exceeded and cleared its `window_reset` restore. The restore belongs to the new window and now survives (domain `EvaluateAt`).
+- **Tooling:** `make ci` now runs `coverage-gate`, the 95 % gate `validate-test.yml` enforces. It was missing before, so P3 was committed at 89.1 %. P4 adds the missing tests (95.3 %).
+- **Departures from the LLD:** listed in `docs/lld/rev-0.6-pending.md`, B-15 to B-27 (revision proposed).
+
 ### Added — P3 usage-feed ingest, quota events, outbox
 
 - **Ingest process** (`cmd/ingest`, `make run-ingest`, LLD §8.1): consumes `gateway-usage-q` in batches of up to 10 on the sysPool, one transaction per batch, and deletes messages only after the commit.

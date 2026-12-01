@@ -87,6 +87,13 @@ type IngestStore interface {
 	// AddToCounters applies deltas in key order (§9.1) and returns the
 	// counters afterwards.
 	AddToCounters(ctx context.Context, deltas []CounterDelta) ([]CounterRow, error)
+	QuotaStore
+}
+
+// QuotaStore is what the §8.3 evaluation writes, shared by ingest, the API
+// sampler and the worker's re-evaluation. Every method runs in the
+// transaction carried by ctx.
+type QuotaStore interface {
 	// CoveredAddonTokens is Sc: Σ tokens_covered of the period's recorded
 	// settlements (§8.5).
 	CoveredAddonTokens(ctx context.Context, tenantID string, periodStart time.Time) (int64, error)

@@ -74,7 +74,7 @@ Every change traces to an LLD section; cite it in the PR. If the code must diffe
 
 ## PR checklist
 
-- [ ] `make ci` passes (tidy, fmt-check, vet, lint, arch-lint, check-metrics, test-ci, build)
+- [ ] `make ci` passes (tidy, fmt-check, vet, lint, arch-lint, check-metrics, invariant-checks, test-ci, coverage-gate (95 %), build)
 - [ ] `make helm-check` and `make test-helm` pass if `deploy/` changed
 - [ ] The `invariant-reviewer` and `docs-consistency-reviewer` agents were run on the diff
 - [ ] Tests for new behaviour; RLS tests for new tables

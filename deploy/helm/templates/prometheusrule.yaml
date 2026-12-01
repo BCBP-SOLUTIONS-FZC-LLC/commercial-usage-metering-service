@@ -1,0 +1,63 @@
+{{- /*
+Alerts (LLD §11.3). P4 adds the token-ceiling read-back alerts (§8.4.1);
+the rest of §11.3 arrives with the full chart (P8).
+*/ -}}
+{{- if .Values.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "usage.name" . }}
+  labels:
+    {{- include "usage.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: commercial_usage_metering_token_ceiling
+      rules:
+        # §8.4.1 step 4: a difference shorter than CEILING_MISMATCH_GRACE is
+        # propagation. lower: the tenant is under-served (Entitlements on-call).
+        - alert: UsageMeteringTokenCeilingMismatch
+          expr: max(commercial_usage_metering_ceiling_mismatch{kind="lower"}) > 0
+          for: {{ .Values.prometheusRule.ceilingMismatchGrace }}
+          labels:
+            severity: critical
+            sev: SEV-2
+            team: commercial-entitlements
+          annotations:
+            summary: Gateway token ceiling below the expected V + Sc
+            description: >-
+              {{ "{{ $value }}" }} tenants have a published token ceiling lower than Entitlements'
+              effective limit plus covered add-on tokens. Entitlements repairs it (recompute or
+              snapshot rebuild); this service never writes the ceiling. Runbook: LLD §20.2.
+        - alert: UsageMeteringTokenCeilingMismatch
+          expr: max(commercial_usage_metering_ceiling_mismatch{kind="higher"}) > 0
+          for: {{ .Values.prometheusRule.ceilingMismatchGrace }}
+          labels:
+            severity: warning
+            sev: SEV-3
+            team: commercial-entitlements
+          annotations:
+            summary: Gateway token ceiling above the expected V + Sc
+            description: >-
+              {{ "{{ $value }}" }} tenants have a published token ceiling higher than expected:
+              they are over-served. Runbook: LLD §20.2.
+        # §8.4.1 step 5, §18.2.1 (UM-OQ-1 threshold): a missing ceiling is
+        # refused fail-closed by the Rate Limit Service.
+        - alert: UsageMeteringTokenCeilingMissing
+          expr: |
+            max(commercial_usage_metering_ceiling_missing_max_age_seconds) > 300
+              or
+            max(commercial_usage_metering_ceiling_mismatch{kind="missing"}) > 10
+          labels:
+            severity: critical
+            sev: SEV-2
+            team: commercial-entitlements
+          annotations:
+            summary: Gateway token ceiling missing; tenants are refused
+            description: >-
+              A token ceiling key has been missing for more than 5 minutes, or more than 10
+              tenants have none. The Rate Limit Service refuses their calls (ENTITLEMENT_UNAVAILABLE).
+              Page Entitlements and the AI team. Runbook: LLD §20.2.
+{{- end }}

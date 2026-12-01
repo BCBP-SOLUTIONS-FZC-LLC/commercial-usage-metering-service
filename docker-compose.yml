@@ -5,7 +5,8 @@
 #
 # Host ports are offset so this runs alongside IAM and Entitlements:
 #   pgbouncer 5436, postgres 5437, valkey 6385, floci 4571, app 8083/9093.
-# The rate-limit Valkey the ceiling read-back uses (LLD §18.3) arrives in P4.
+# No local rate-limit Valkey (LLD §18.3): leave APICOUNT_VALKEY_URL unset and the
+# worker's ceiling check reports outcome=error (no mismatch).
 services:
   app:
     build:
@@ -31,6 +32,9 @@ services:
       SNS_TOPIC_USAGE_EVENTS_ARN: arn:aws:sns:ap-south-1:000000000000:usage-events
       GLUE_REGISTRY: usage-events
       GATEWAY_USAGE_QUEUE_URL: http://floci:4566/000000000000/gateway-usage-q
+      ENTITLEMENT_USAGE_QUEUE_URL: http://floci:4566/000000000000/entitlement-usage-q
+      TENANT_USAGE_QUEUE_URL: http://floci:4566/000000000000/tenant-usage-q
+      MEMBERSHIP_USAGE_QUEUE_URL: http://floci:4566/000000000000/membership-usage-q
     depends_on:
       pgbouncer:
         condition: service_healthy

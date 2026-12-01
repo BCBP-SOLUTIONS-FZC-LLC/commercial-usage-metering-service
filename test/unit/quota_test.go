@@ -163,3 +163,19 @@ func TestQuota_ExactThresholdsAndHugeLimits(t *testing.T) {
 	assert.Equal(t, domain.QuotaWarned, evalFrom(domain.QuotaNone, lim(big), big-big/5, lim(big)).Counter.State)
 	assert.Equal(t, domain.QuotaExceeded, evalFrom(domain.QuotaNone, lim(0), 0, lim(0)).Counter.State, "a zero limit is exceeded at once")
 }
+
+// §8.8: late usage of the ended trial part re-evaluates its counter as
+// exceeded; a window_reset restore (for the new window) survives it, a
+// limit_raised one does not.
+func TestEvaluate_WindowResetRestoreSurvivesLateUsage(t *testing.T) {
+	limit := int64(1000)
+	prev := domain.CounterState{State: domain.QuotaExceeded, Evaluated: true, EvaluatedLimit: &limit,
+		RestorePending: true, RestoreCause: domain.RestoreWindowReset}
+	ev := domain.Evaluate(prev, 1003, &limit)
+	assert.True(t, ev.Counter.RestorePending)
+	assert.Equal(t, domain.RestoreWindowReset, ev.Counter.RestoreCause)
+
+	prev.RestoreCause = domain.RestoreLimitRaised
+	ev = domain.Evaluate(prev, 1003, &limit)
+	assert.False(t, ev.Counter.RestorePending)
+}

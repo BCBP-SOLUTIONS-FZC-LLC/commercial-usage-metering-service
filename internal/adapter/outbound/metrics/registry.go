@@ -19,6 +19,10 @@
 //	task_class    : the AI team's task classes (TASK_CLASS_MAP), or "unknown"
 //	plan          : plan codes (bounded catalogue)
 //	type, resource: quota event type; "llm_tokens" | "api_requests"
+//	target        : "gateway_tokens" | "gateway_model_tier" | "ingress_api"
+//	kind          : "lower" | "higher" | "missing" (ceiling mismatch, §8.4.1)
+//	outcome       : also "acknowledged" | "failed" | "timeout" (render applies)
+//	                and "ok" | "error" | "invalid" (ceiling reads)
 //
 // Metrics are added phase by phase, with their alerts (§11.3).
 package metrics
@@ -31,6 +35,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
 )
 
 var (
@@ -48,6 +53,18 @@ var (
 	// EntitlementsRequestsTotal counts ENT-I1 / ENT-I3 calls by outcome
 	// (§11.2). client_error raises UsageMeteringEntitlementsClientError (§11.3).
 	EntitlementsRequestsTotal *prometheus.CounterVec
+
+	// Worker: limit path and read-back (§8.2, §8.4, §8.4.1). The alerts
+	// UsageMeteringTokenCeilingMismatch and …Missing read ceiling_mismatch
+	// and ceiling_missing_max_age_seconds (§11.3).
+	LimitRenderLatencySeconds   *prometheus.HistogramVec
+	LimitVersionDrift           *prometheus.GaugeVec
+	RenderAppliesTotal          *prometheus.CounterVec
+	CeilingMismatch             *prometheus.GaugeVec
+	CeilingMissingMaxAgeSeconds prometheus.Gauge
+	CeilingReadsTotal           *prometheus.CounterVec
+	RestoresHeld                *prometheus.GaugeVec
+	APISampleFailuresTotal      prometheus.Counter
 )
 
 func must[T any](v T, err error) T {
@@ -93,6 +110,37 @@ func Register() {
 			"commercial_usage_metering_quota_events_total",
 			"Quota events enqueued (new in quota_event_log), by type and resource.",
 			"type", "resource"))
+		LimitRenderLatencySeconds = must(gincommon.NewHistogramVec(nil,
+			"commercial_usage_metering_limit_render_latency_seconds",
+			"Time from a desired value to its acknowledgement at the enforcement point, by target.",
+			[]float64{0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300},
+			"target"))
+		LimitVersionDrift = must(gincommon.NewGaugeVec(nil,
+			"commercial_usage_metering_limit_version_drift",
+			"Largest desired_version - acked_version over tenants, by target.",
+			"target"))
+		RenderAppliesTotal = must(gincommon.NewCounterVec(nil,
+			"commercial_usage_metering_render_applies_total",
+			"Configuration applies, by target and outcome.",
+			"target", "outcome"))
+		CeilingMismatch = must(gincommon.NewGaugeVec(nil,
+			"commercial_usage_metering_ceiling_mismatch",
+			"Tenants whose token ceiling read back differs from V + Sc, by kind.",
+			"kind"))
+		CeilingMissingMaxAgeSeconds = must(gincommon.NewGauge(nil,
+			"commercial_usage_metering_ceiling_missing_max_age_seconds",
+			"Age of the oldest missing token ceiling."))
+		CeilingReadsTotal = must(gincommon.NewCounterVec(nil,
+			"commercial_usage_metering_ceiling_reads_total",
+			"Token-ceiling read-backs from the rate-limit Valkey, by outcome.",
+			"outcome"))
+		RestoresHeld = must(gincommon.NewGaugeVec(nil,
+			"commercial_usage_metering_restores_held",
+			"Counters waiting for TenantQuotaRestored, by resource.",
+			"resource"))
+		APISampleFailuresTotal = must(gincommon.NewCounter(nil,
+			"commercial_usage_metering_api_sample_failures_total",
+			"API counter reads that failed (samples skipped, §8.2)."))
 	})
 }
 
@@ -180,3 +228,76 @@ func (Ingest) Lag(d time.Duration) {
 // consumer; §11.2 defines no counter for it, and the ingest lag alert
 // (UsageMeteringIngestLag) catches a batch that keeps failing.
 func (Ingest) BatchFailed() {}
+
+// Sync implements the worker's observer (service.SyncObserver). Every method
+// is a no-op before Register.
+type Sync struct{}
+
+func syncRegistered() bool { return RenderAppliesTotal != nil }
+
+// CeilingRead counts a token-ceiling read-back.
+func (Sync) CeilingRead(outcome string) {
+	if syncRegistered() {
+		CeilingReadsTotal.WithLabelValues(outcome).Inc()
+	}
+}
+
+// InvalidValue counts a Valkey value that is neither what the key holds nor
+// missing ("ceiling" or "api_counter").
+func (Sync) InvalidValue(kind string) {
+	if syncRegistered() && kind == "ceiling" {
+		CeilingReadsTotal.WithLabelValues("invalid").Inc()
+	}
+	if syncRegistered() && kind == "api_counter" {
+		APISampleFailuresTotal.Inc()
+	}
+}
+
+// RenderApply counts an apply by outcome.
+func (Sync) RenderApply(target domain.RenderTarget, outcome string) {
+	if syncRegistered() {
+		RenderAppliesTotal.WithLabelValues(string(target), outcome).Inc()
+	}
+}
+
+// RenderLatency observes desired → acknowledged.
+func (Sync) RenderLatency(target domain.RenderTarget, d time.Duration) {
+	if syncRegistered() {
+		LimitRenderLatencySeconds.WithLabelValues(string(target)).Observe(d.Seconds())
+	}
+}
+
+// QuotaEvent counts an enqueued quota event.
+func (Sync) QuotaEvent(eventType string, resource domain.Resource) {
+	Ingest{}.QuotaEvent(eventType, resource)
+}
+
+// APISample counts a sample read: ok as an ingested record (source
+// api_sample), a failed read as a failure.
+func (Sync) APISample(ok bool) {
+	if !syncRegistered() {
+		return
+	}
+	if ok {
+		IngestRecordsTotal.WithLabelValues("api_sample", string(domain.PayerTenant)).Inc()
+		return
+	}
+	APISampleFailuresTotal.Inc()
+}
+
+// Gauges sets the worker's gauges.
+func (Sync) Gauges(g port.SyncGauges) {
+	if !syncRegistered() {
+		return
+	}
+	for t, d := range g.VersionDrift {
+		LimitVersionDrift.WithLabelValues(string(t)).Set(float64(d))
+	}
+	for k, n := range g.CeilingMismatch {
+		CeilingMismatch.WithLabelValues(string(k)).Set(float64(n))
+	}
+	CeilingMissingMaxAgeSeconds.Set(g.MissingMaxAge.Seconds())
+	for r, n := range g.RestoresHeld {
+		RestoresHeld.WithLabelValues(string(r)).Set(float64(n))
+	}
+}

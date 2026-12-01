@@ -7,7 +7,7 @@
 # always allowed; a new external import needs a `vendors` entry and a `canUse`.
 #
 # Components are added as their phases land (P1 postgres + syspool, P2 entitlementsclient + metrics,
-# P3 consumer and eventbus, P4 valkey and ratelimitconfig, …).
+# P3 feed and eventbus, P4 consumer, valkey and ratelimitconfig, …).
 version: 3
 workdir: .
 
@@ -50,6 +50,8 @@ vendors:
       - github.com/aws/aws-sdk-go-v2/**
   jsonschema:
     in: github.com/santhosh-tekuri/jsonschema/v6
+  redis:
+    in: github.com/redis/go-redis/v9
   swagger:
     in:
       - github.com/swaggo/files
@@ -75,6 +77,11 @@ components:
   inbound_feed:
     in: internal/adapter/inbound/feed
 
+  # The api process's low-volume consumers (LLD §7.3.2, §7.3.3): platform-events
+  # handlers that apply each event once through port.Inbox.
+  inbound_consumer:
+    in: internal/adapter/inbound/consumer
+
   # Environment readers for the composition roots; standard library only.
   envx:
     in: internal/envx
@@ -83,6 +90,12 @@ components:
     in:
       - internal/adapter/outbound/postgres
       - internal/adapter/outbound/entitlementsclient
+      - internal/adapter/outbound/ratelimitconfig
+
+  # Read-only rate-limit Valkey readers (LLD §8.2, §8.4.1, §18.3): the only
+  # package that may use go-redis, and only MGET (USG-INV-12).
+  valkey_reader:
+    in: internal/adapter/outbound/valkey
 
   # The transactional event publisher and the Glue codec (LLD §7.2, §7.4).
   # It joins the postgres adapter's transaction, so it may import it.
@@ -115,6 +128,7 @@ components:
       - cmd/server
       - cmd/migrate
       - cmd/ingest
+      - cmd/worker
 
 deps:
   # domain has no entry: it may import no component and no vendor, only the
@@ -157,6 +171,7 @@ deps:
   observability:
     mayDependOn:
       - domain
+      - port
     canUse:
       - gincommon
       - prometheus
@@ -177,6 +192,20 @@ deps:
       - aws
       - jsonschema
       - uuid
+
+  inbound_consumer:
+    mayDependOn:
+      - port
+      - domain
+    canUse:
+      - platformevents
+
+  valkey_reader:
+    mayDependOn:
+      - port
+      - domain
+    canUse:
+      - redis
 
   inbound_feed:
     mayDependOn:
@@ -200,6 +229,8 @@ deps:
       - pg_system
       - observability
       - inbound_feed
+      - inbound_consumer
+      - valkey_reader
       - envx
       - docs_swagger
     canUse:
@@ -208,3 +239,4 @@ deps:
       - pgcommon
       - platformevents
       - aws
+      - redis

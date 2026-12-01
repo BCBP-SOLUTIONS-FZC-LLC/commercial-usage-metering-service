@@ -35,7 +35,7 @@
 - [ ] New routes registered in `internal/adapter/inbound/http/router.go`
 
 ### Quality
-- [ ] `make ci` passes locally (`tidy` + `fmt-check` + `vet` + `lint` + `arch-lint` + `check-metrics` + `test-ci` + `build`)
+- [ ] `make ci` passes locally (`tidy` + `fmt-check` + `vet` + `lint` + `arch-lint` + `check-metrics` + `invariant-checks` + `test-ci` + `coverage-gate` + `build`)
 - [ ] `CHANGELOG.md` updated under `[Unreleased]`
 
 ## Migration notes

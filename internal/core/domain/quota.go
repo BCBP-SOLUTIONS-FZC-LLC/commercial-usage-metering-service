@@ -145,7 +145,10 @@ func EvaluateAt(prev CounterState, used int64, limit *int64, warnPct int) Evalua
 	}
 	l := *limit
 	target := band(used, l, int64(warnPct))
-	if target == QuotaExceeded {
+	if target == QuotaExceeded && prev.RestoreCause != RestoreWindowReset {
+		// Exceeded again under the same window: a limit_raised restore is
+		// void. A window_reset restore (conversion, §8.8) belongs to the new
+		// window and survives late usage of the ended one.
 		next.RestorePending, next.RestoreCause = false, ""
 	}
 	old := prev.EvaluatedLimit

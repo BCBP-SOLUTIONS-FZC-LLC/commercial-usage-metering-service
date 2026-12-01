@@ -49,3 +49,15 @@ func TestEnvOrAndEnvBool(t *testing.T) {
 	t.Setenv("X_BOOL", "nonsense")
 	assert.True(t, envBool("X_BOOL", true))
 }
+
+func TestConsumerMissing(t *testing.T) {
+	assert.Nil(t, consumerMissing("dev"))
+	for _, q := range consumedQueues {
+		t.Setenv(q.env, "")
+	}
+	assert.Equal(t, []string{"ENTITLEMENT_USAGE_QUEUE_URL", "TENANT_USAGE_QUEUE_URL", "MEMBERSHIP_USAGE_QUEUE_URL"}, consumerMissing("prod"))
+	for _, q := range consumedQueues {
+		t.Setenv(q.env, "https://sqs/"+q.name)
+	}
+	assert.Empty(t, consumerMissing("prod"))
+}

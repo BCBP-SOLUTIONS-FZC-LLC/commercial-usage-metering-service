@@ -14,7 +14,7 @@ Guidance for Claude Code in the **Usage & Metering service** (`commercial-usage-
 | P1 | Schema, RLS, grants, partitions, migrations, `cmd/migrate`, app pool and `syspool`, `/readyz` on the pool, migrate hook | **Built** |
 | P2 | Domain (periods, quota evaluation §8.3, add-on accounting §8.5, settlement request ids, effective limits); Entitlements client (ENT-I1, ENT-I3); first metric | **Built** |
 | P3 | Usage-feed ingest (`cmd/ingest`); quota events; outbox (the inbox comes with the envelope consumers, P4) | **Built** |
-| P4 | Entitlements events; limit path; token-ceiling read-back; API sampling; lifecycle (`cmd/worker`) | — |
+| P4 | Entitlements events; limit path; token-ceiling read-back; API sampling; lifecycle (`cmd/worker`) | **Built** |
 | P5 | Period close, settlements, UM-I2, `UsagePeriodClosed` (`cmd/jobs`) | — |
 | P6 | Tenant, internal and operator APIs; AL-5 | — |
 | P7 | Reconciliation, trial-usage report, partitions, pruning | — |
@@ -34,9 +34,10 @@ It **never enforces** (USG-INV-1), **never computes a limit** (USG-INV-2), **nev
 make setup          # .env from .env-example; install git hooks
 make docker-up      # Postgres (5437) + PgBouncer (5436) + Valkey (6385) + floci (4571)
 make migrate        # apply migrations (DATABASE_MIGRATE_URL, usage_migrate)
-make run            # api on :8080 (HTTP_PORT), metrics on :9090
+make run            # api on :8080 (HTTP_PORT), metrics on :9090 (needs docker-up: floci consumer queues)
 make run-ingest     # ingest (needs docker-up: floci gateway-usage-q)
-make ci             # tidy, fmt-check, vet, lint, arch-lint, check-metrics, test-ci, build
+make run-worker     # worker (leader-elected; FEATURE_LIMIT_RENDER off by default)
+make ci             # tidy, fmt-check, vet, lint, arch-lint, check-metrics, invariant-checks, test-ci, coverage-gate (95 %), build
 make test-unit      # no Docker
 make test-postgres  # schema, RLS, grants, invariants (testcontainers)
 make test-integration  # cross-service; the Entitlements contract test skips unless configured
@@ -54,16 +55,17 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 
 ## Rules that matter most
 
-- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs, the api's outbox runner and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
+- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs, the api's outbox runner and consumers, and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
 - **ENT-I3:** deterministic `request_id` (UUID v5 over tenant, period, kind, seq). A `pending` row is written before the call, and the call always sends the id stored on that row. Retry `409`, `5xx` and timeouts with the **same** id. `400`, `401`, `403`, `404`, `405` set `failed`. Any other 4xx is alerted (`client_error`) but retried (LLD §18.1.2).
 - **ENT-I1:** only `404` with `errorCode: "NOT_FOUND"` is an unknown tenant. `ROUTE_NOT_FOUND`, `405` and other `4xx` are client defects (LLD §8.4 step 2).
 - **Conversion:** `converted_at` is the `TenantConverted` envelope `time`, the moment Entitlements resets at (LLD §8.8). `FEATURE_CONVERSION_RESET=true`.
 - **Operator routes:** re-check `platform_operator` (membership in comma-joined `x-tenant-roles`); `reason` required on UM-O2, UM-O4, UM-O5 (LLD §10.4).
 - **Pod identity:** every pod runs as ServiceAccount `commercial-usage-metering` with `app.kubernetes.io/name: commercial-usage-metering`; workloads differ by `app.kubernetes.io/component` (LLD §13.1). `test/helm` enforces it.
+- **`FEATURE_CONVERSION_RESET` must equal Entitlements' (LLD §8.8):** ours defaults to `true` (P-6); Entitlements' chart still has `"false"`. Don't deploy to an environment until Entitlements runs `true` there, or set ours to `false` there as a joint rollback. With the flags different, a conversion splits our period while the Gateway counter is not reset, and the `window_reset` restore resumes runs the Gateway still refuses.
 - **`UsagePeriodClosed` hold (Audit Log D-33):** don't enable period closes in a shared environment until Audit Log confirms the `usage-audit-q` filter is set there. A new `usage-events` type that should be audited is handed off to Audit Log before it is published.
 - **LLD changes:** the approved LLD isn't edited during the build. Add each change to `docs/lld/rev-0.6-pending.md`.
 - **Contracts owned elsewhere are not changed here.** If Entitlements, the AI team or Platform edge code disagrees with the LLD, report it (contract-checker agent).
-- **Open with the AI team:** usage feed (UM-OQ-12) is built against the LLD schema behind a pinned copy and a contract test; the Gateway allow-list renderer (UM-OQ-11) is an interface plus a stub.
+- **Open with the AI team:** usage feed (UM-OQ-12) is built against the LLD schema behind a pinned copy and a contract test; the Gateway allow-list renderer (UM-OQ-11) is built against the unagreed §18.2 body `{tenant_id, tier}` and stays off while `GATEWAY_CONFIG_BASE_URL` is unset; don't set it before the contract is agreed.
 
 ## Contract test against a real Entitlements (LLD §18.7)
 
@@ -86,4 +88,4 @@ Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <s
 - **`docs-consistency-reviewer`**: docs against code and each other.
 - **`contract-checker`**: this service's contracts against Entitlements, IAM, the AI team, Platform edge, Billing and Audit Log.
 
-Reference files: [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions). More (key files, API and events, flows, operations) are added as the phases that need them land.
+Reference files: [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions; P4: limit path). More (key files, API and events, flows, operations) are added as the phases that need them land.

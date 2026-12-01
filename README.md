@@ -4,7 +4,7 @@ Usage & Metering service for the Commercial domain. It counts each tenant's mete
 
 - **Design:** [`docs/lld/commercial-lld-usage-metering-service.md`](docs/lld/commercial-lld-usage-metering-service.md) (rev 0.5, approved), on Commercial HLD v0.73.
 - **Build plan:** [`docs/usage-metering-implementation-prompt.md`](docs/usage-metering-implementation-prompt.md), phases P0 to P8.
-- **Status:** P0 (scaffold) and P1 (schema, RLS, migrations). See [CHANGELOG.md](CHANGELOG.md).
+- **Status:** P0–P4 built (scaffold, schema, domain and Entitlements client, ingest, limit path and lifecycle). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 

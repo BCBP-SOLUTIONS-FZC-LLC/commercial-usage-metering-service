@@ -52,3 +52,28 @@ func QuotaThresholdEvent(tenantID string, resource Resource, ev QuotaEvent, warn
 		PeriodStart: p.Start.UTC(), PeriodEnd: p.End.UTC(), PlanCode: plan.PlanCode, IsTrial: plan.IsTrial,
 	}}
 }
+
+// QuotaRestoredPayload is TenantQuotaRestored (§7.2.3). Limit nil is
+// unlimited. Detail is "conversion" for the conversion reset (§8.8).
+type QuotaRestoredPayload struct {
+	TenantID           string       `json:"tenant_id"`
+	Resource           Resource     `json:"resource"`
+	Limit              *int64       `json:"limit"`
+	PeriodStart        time.Time    `json:"period_start"`
+	Cause              RestoreCause `json:"cause"`
+	EntitlementVersion int64        `json:"entitlement_version"`
+	Detail             *string      `json:"detail"`
+}
+
+// QuotaRestoredEvent builds TenantQuotaRestored.
+func QuotaRestoredEvent(tenantID string, resource Resource, limit *int64, periodStart time.Time, cause RestoreCause, version int64, conversion bool) Event {
+	var detail *string
+	if conversion {
+		d := "conversion"
+		detail = &d
+	}
+	return Event{Type: EventTypeQuotaRestored, TenantID: tenantID, Payload: QuotaRestoredPayload{
+		TenantID: tenantID, Resource: resource, Limit: limit, PeriodStart: periodStart.UTC(),
+		Cause: cause, EntitlementVersion: version, Detail: detail,
+	}}
+}
