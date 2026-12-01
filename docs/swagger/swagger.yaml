@@ -1,0 +1,40 @@
+basePath: /
+host: localhost:8080
+info:
+  contact:
+    name: BCBP Solutions Commercial Team
+  description: |-
+    Counts each tenant's metered consumption, raises quota events, propagates Entitlements' limits to the enforcement points, closes monthly periods and reports add-on consumption (LLD §2).
+
+    **Route prefixes.** `/api/v1/tenants/*` through the ingress (tenant admin UI). `/api/v1/internal/*` mesh-only, admitted by mTLS principal. `/api/v1/operator/*` `platform_operator` only.
+
+    **Never enforces.** No route refuses a tenant's call; enforcement is the Gateway's and the ingress's (USG-INV-1).
+  license:
+    name: Proprietary
+  title: Commercial Usage & Metering Service
+  version: "1.0"
+paths: {}
+tags:
+- description: 'Tenant admin usage view (UM-T1), through the ingress.'
+  name: tenant
+- description: 'In-mesh routes admitted by mTLS principal. UM-I1: GET /api/v1/internal/tenants/:id/usage; UM-I2: POST .../usage/addon-settlements (Entitlements only).'
+  name: internal
+- description: 'platform_operator routes UM-O1..UM-O7: usage, reconciliation, corrections, limit sync, trial-usage report, sync drift. Mutations require a reason.'
+  name: operator
+securityDefinitions:
+  TenantID:
+    description: Tenant UUID injected by the gateway. Sets the RLS scope.
+    in: header
+    name: x-tenant-id
+    type: apiKey
+  TenantRoles:
+    description: Comma-separated roles. Operator routes require `platform_operator`.
+    in: header
+    name: x-tenant-roles
+    type: apiKey
+  UserID:
+    description: Authenticated user (or operator) UUID injected by the gateway.
+    in: header
+    name: x-user-id
+    type: apiKey
+swagger: "2.0"

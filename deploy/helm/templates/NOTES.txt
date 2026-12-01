@@ -1,0 +1,2 @@
+{{ include "usage.name" . }} {{ .Chart.AppVersion }} installed in {{ .Release.Namespace }}.
+In-mesh address: http://{{ include "usage.name" . }}.{{ .Release.Namespace }}.svc:8080

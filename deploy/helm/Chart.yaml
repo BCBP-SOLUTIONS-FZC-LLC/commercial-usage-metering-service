@@ -1,0 +1,14 @@
+apiVersion: v2
+name: commercial-usage-metering
+description: Commercial Usage & Metering Service — usage counting, quota events, limit propagation, monthly period close
+type: application
+version: 0.1.0-p0
+appVersion: "0.1.0"
+kubeVersion: ">=1.28.0"
+keywords:
+  - commercial
+  - usage
+  - metering
+maintainers:
+  - name: BCBP Solutions
+    email: platform@bcbpsolutions.com

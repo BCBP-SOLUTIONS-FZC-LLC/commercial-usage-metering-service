@@ -31,3 +31,31 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+.go_private_token
+
+# Build outputs
+bin/
+
+# .coverage/ holds per-suite profiles written by test-ci; track the directory
+# via .gitkeep but ignore the generated files.
+.coverage/*.out
+.coverage/*.raw
+.coverage/*.exitcode
+
+# Root-anchored service binaries (a bare name would also hide cmd/<name>/).
+/server
+/ingest
+/worker
+/jobs
+/migrate
+
+# macOS
+.DS_Store
+
+# Claude Code runtime files
+.claude/worktrees/
+.claude/scheduled_tasks.lock
+.claude/settings.local.json
+
+# Staged schema copies (make schema-register / CI)
+.tmp/
