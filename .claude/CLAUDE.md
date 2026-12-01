@@ -71,7 +71,7 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 
 `test/integration/entitlements_contract_test.go` runs only when `ENTITLEMENTS_CONTRACT_URL` and `ENTITLEMENTS_CONTRACT_DB` (and `ENTITLEMENTS_CONTRACT_TOKEN` for a dev instance) are set; otherwise it skips. To run it, export Entitlements' `origin/main` with `git archive` into a scratch directory (never change their checkout). Then start its `docker compose` stack under another project name, with an override file that remaps the ports and sets `IAM_ORG_BASE_URL` and `TEMPORAL_HOST_PORT=""`. Point the variables at it.
 
-As of Entitlements `75e8bbf`, the ENT-I1 seeded test and the ENT-I3 tests fail because of an Entitlements bug: internal routes never bind the tenant GUC. See [`docs/contract-findings/2026-11-30-entitlements.md`](../docs/contract-findings/2026-11-30-entitlements.md). Don't adapt this service to it. Entitlements fixed it in PR #28, which also fixes EC-2 to EC-4 ([reply](../docs/contract-findings/2026-12-01-entitlements-reply.md)). When #28 is on `main`, re-run the contract test against `main` and reply with the results. After that their local stack needs no snake_case Glue workaround.
+As of Entitlements `e574af6` (PR #28), all four tests pass, including with an empty Valkey ([results](../docs/contract-findings/2026-12-01-entitlements-contract-test-results.md)). EC-1 to EC-4 are closed. The earlier failures on `75e8bbf` are in [`docs/contract-findings/2026-11-30-entitlements.md`](../docs/contract-findings/2026-11-30-entitlements.md). Re-run it before the first deployment to each environment.
 
 ## Git
 

@@ -109,7 +109,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - `grace_period` renders normally (past-due tenants keep access, HLD CD-42, CD-53);
   - `suspended` is frozen;
   - `offboarded` is not rendered.
-- **Found by the contract test:** internal routes on Entitlements `main` never bind the tenant GUC, so ENT-I3 always fails and ENT-I1 reports every tenant unknown on a Valkey miss. Reported to Entitlements (`docs/contract-findings/2026-11-30-entitlements.md`); this service is not adapted to it. **Fixed in Entitlements PR #28** (open on 1 Dec 2026). Entitlements reports our contract test passing 4 of 4 against it; we re-run it against their `main` once #28 merges.
+- **Found by the contract test:** internal routes on Entitlements `main` never bind the tenant GUC, so ENT-I3 always fails and ENT-I1 reports every tenant unknown on a Valkey miss. Reported to Entitlements (`docs/contract-findings/2026-11-30-entitlements.md`); this service is not adapted to it. **Fixed in Entitlements PR #28** (open on 1 Dec 2026). Entitlements reports our contract test passing 4 of 4 against it; we re-run it against their `main` once #28 merges. **Re-tested on `e574af6` (1 Dec 2026): 4 of 4 pass**, including with an empty Valkey.
 
 ### Added — P1 schema, RLS and migrations
 
