@@ -75,6 +75,18 @@ func abort(c *gin.Context, t problem.Type, detail string) {
 	gincommon.AbortWithProblem(c, problem.NewError(t, detail))
 }
 
+var probDBUnavailable = problem.MustType("usage", "db-unavailable", "Database unavailable", http.StatusServiceUnavailable, "DB_UNAVAILABLE")
+
+// serverError answers 503 DB_UNAVAILABLE for a lost database connection
+// (the caller retries) and 500 for anything else (§5.5).
+func serverError(c *gin.Context, err error) {
+	if errors.Is(err, domain.ErrDBUnavailable) {
+		abort(c, probDBUnavailable, "database unavailable; retry later")
+		return
+	}
+	gincommon.AbortWithProblem(c, problem.NewInternalError(err))
+}
+
 // settlementHandler is UM-I2, POST /api/v1/internal/tenants/:id/usage/addon-settlements
 // (LLD §5.4, §8.7).
 //
@@ -120,7 +132,7 @@ func settlementHandler(cfg SettlementConfig) gin.HandlerFunc {
 			abort(c, probKeyReused, "Idempotency-Key already used for a different request")
 			return
 		case err != nil:
-			gincommon.AbortWithProblem(c, problem.NewInternalError(err))
+			serverError(c, err)
 			return
 		case found:
 			c.Data(status, "application/json", stored)
@@ -138,12 +150,12 @@ func settlementHandler(cfg SettlementConfig) gin.HandlerFunc {
 		case errors.Is(err, domain.ErrEntitlementsUnavailable):
 			abort(c, probEntUnavail, "Entitlements unavailable; retry later")
 		case err != nil:
-			gincommon.AbortWithProblem(c, problem.NewInternalError(err))
+			serverError(c, err)
 		default:
 			out, _ := json.Marshal(res)
 			// Only a 200 is stored: a retry after a 503 must settle anew.
 			if err := cfg.Idempotency.Save(ctx, key, h[:], http.StatusOK, out); err != nil {
-				gincommon.AbortWithProblem(c, problem.NewInternalError(err))
+				serverError(c, err)
 				return
 			}
 			c.Data(http.StatusOK, "application/json", out)

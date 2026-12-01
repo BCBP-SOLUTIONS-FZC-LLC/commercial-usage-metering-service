@@ -1,9 +1,9 @@
 // Package main is the composition root of the api process (LLD §3): HTTP
 // routes, the low-volume consumers, the outbox runner and the audit drainer.
-// Built so far: the HTTP surface, health endpoints, metrics, graceful
-// shutdown (P0), the usage_app pool behind /readyz (P1), and the outbox runner
-// on the usage_system pool publishing usage-events (P3). Each later phase adds
-// its dependencies here.
+// Built: health endpoints, metrics, graceful shutdown (P0); the usage_app
+// pool behind /readyz (P1); the outbox runner on the usage_system pool (P3);
+// the consumers (P4); UM-I2 (P5); the tenant, internal and operator routes
+// and the AL-5 drainer (P6).
 package main
 
 import (
@@ -30,6 +30,7 @@ import (
 	// Registers the Swagger spec with the swag runtime for the UI handler.
 	_ "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/docs/swagger"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit/pkg/auditoutbox"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
@@ -147,14 +148,45 @@ func main() {
 		os.Exit(1)
 	}
 
-	settlement, err := settlementConfig(pool)
+	// AL-5 through platform-audit (LLD §10.6): entries are enqueued on the
+	// app pool in the business transaction; the drainer runs on the sysPool.
+	if err := postgres.InitAuditMetrics(log); err != nil {
+		log.Error("init platform-audit metrics", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+	auditCtx, cancelAudit := context.WithTimeout(context.Background(), poolOpenTimeout)
+	auditSetup, err := postgres.NewAuditFromEnv(auditCtx, pool, log)
+	cancelAudit()
 	if err != nil {
-		log.Error("UM-I2", map[string]interface{}{"error": err.Error()})
+		log.Error("platform-audit", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+	auditRunner, err := auditSetup.NewRunner(sysPool, log)
+	if err != nil {
+		log.Error("audit runner", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+	go func() {
+		if err := auditRunner.Start(context.Background()); err != nil && !errors.Is(err, auditoutbox.ErrRunnerStopped) {
+			log.Error("audit runner stopped", map[string]interface{}{"error": err.Error()})
+		}
+	}()
+
+	ent, err := newEntitlementsClient()
+	if err != nil {
+		log.Error("entitlements client", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
+	usage, operator, err := usageConfigs(pool, sysPool, ent, auditSetup.Enqueuer)
+	if err != nil {
+		log.Error("usage routes", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig:  cfg,
-		Settlement: settlement,
+		Settlement: settlementConfig(pool, ent),
+		Usage:      usage,
+		Operator:   operator,
 		Readiness: map[string]httpadapter.Pinger{
 			"postgres":        postgres.Pinger{Pool: pool},
 			"postgres_system": postgres.Pinger{Pool: sysPool},
@@ -217,6 +249,9 @@ func main() {
 	stopConsumers()
 	if err := runner.Stop(); err != nil { // flushes what it claimed
 		log.Error("outbox runner stop error", map[string]interface{}{"error": err.Error()})
+	}
+	if err := auditRunner.Stop(ctx); err != nil { // releases what it claimed
+		log.Error("audit runner stop error", map[string]interface{}{"error": err.Error()})
 	}
 	poolCtx, cancelPool := context.WithTimeout(context.Background(), poolDrainTimeout)
 	defer cancelPool()

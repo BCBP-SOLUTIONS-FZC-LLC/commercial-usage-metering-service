@@ -70,6 +70,7 @@ type CloseDeps struct {
 	Publisher    port.EventPublisher
 	IDs          port.IDGenerator
 	Observer     CloseObserver
+	Audit        port.AuditEnqueuer // optional: AL-5 job entries (§10.6)
 }
 
 // CloseService runs period-close, period-close-catchup and
@@ -108,11 +109,33 @@ func (s *CloseService) Close(ctx context.Context, catchup bool) (CloseReport, er
 	s.entDeadline = start.Add(s.cfg.EntWait)
 	s.mu.Unlock()
 	rep := CloseReport{RunID: s.d.IDs.NewEventID()}
+	job, month := "period-close", domain.MonthStart(start).AddDate(0, -1, 0).Format("2006-01")
+	// §8.6 step 7: period-close's target is the month it closed; the
+	// catch-up's is the run (it closes whatever is overdue, B-48).
+	target := auditTarget{"usage_period", month}
+	if catchup {
+		job, month, target = "period-close-catchup", "", auditTarget{"job_run", rep.RunID}
+	}
+	counts := func(extra map[string]any) map[string]any {
+		m := map[string]any{"run_id": rep.RunID, "closed": rep.Closed, "skipped": rep.Skipped,
+			"settlements": rep.Settlements, "ingest_complete": rep.IngestComplete}
+		if month != "" {
+			m["month"] = month
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	// A run that stops early still writes its entry (§10.6: every run).
+	aborted := func(step string, err error) (CloseReport, error) {
+		return rep, errors.Join(err, s.auditRun(ctx, job, target, counts(map[string]any{"aborted_at": step, "failures": 1})))
+	}
 	if err := s.d.Tx.RunInTx(ctx, func(ctx context.Context) error {
 		_, err := s.d.Store.MarkClosing(ctx, start, rep.RunID)
 		return err
 	}); err != nil {
-		return rep, fmt.Errorf("mark closing: %w", err)
+		return aborted("mark_closing", fmt.Errorf("mark closing: %w", err))
 	}
 	before := start
 	if catchup {
@@ -120,7 +143,7 @@ func (s *CloseService) Close(ctx context.Context, catchup bool) (CloseReport, er
 	}
 	keys, err := s.closingKeys(ctx, before)
 	if err != nil {
-		return rep, err
+		return aborted("closing_periods", err)
 	}
 	if len(keys) > 0 {
 		s.finalSample(ctx, keys)
@@ -157,6 +180,9 @@ func (s *CloseService) Close(ctx context.Context, catchup bool) (CloseReport, er
 	n, err := s.SettlePending(ctx, "")
 	rep.Settlements = n
 	if err != nil {
+		errs = append(errs, err)
+	}
+	if err := s.auditRun(ctx, job, target, counts(map[string]any{"failures": len(errs)})); err != nil {
 		errs = append(errs, err)
 	}
 	if rep.Closed > 0 {
@@ -408,6 +434,7 @@ func settlePending(ctx context.Context, tx port.TxRunner, store port.SettlementS
 // of addon_consumed, and UsagePeriodClosed with the new revision. Late
 // records outside the window are only counted.
 func (s *CloseService) Reclose(ctx context.Context) (int, error) {
+	runID := s.d.IDs.NewEventID()
 	since := s.cfg.Now().Add(-s.cfg.LateWindow)
 	var keys []port.PeriodKey
 	var beyond int64
@@ -420,31 +447,21 @@ func (s *CloseService) Reclose(ctx context.Context) (int, error) {
 		beyond, err = s.d.Store.LateBeyondWindow(ctx, since, 24*time.Hour)
 		return err
 	}); err != nil {
-		return 0, fmt.Errorf("re-close candidates: %w", err)
+		return 0, errors.Join(fmt.Errorf("re-close candidates: %w", err), s.auditRun(ctx, "late-usage-reclose",
+			auditTarget{"job_run", runID}, map[string]any{"run_id": runID, "aborted_at": "candidates", "failures": 1}))
 	}
 	s.d.Observer.LateBeyondWindow(beyond)
-	runID := s.d.IDs.NewEventID()
 	n := 0
 	var errs []error
 	for _, k := range keys {
 		done := false
 		err := s.d.Tx.RunInTx(ctx, func(ctx context.Context) error {
-			done = false
 			if err := s.d.Store.LockTenant(ctx, k.TenantID); err != nil {
 				return err
 			}
-			snap, err := s.d.Store.Snapshot(ctx, k)
-			if err != nil || !snap.Found || snap.Status != domain.PeriodClosed || snap.LastTotal == nil {
-				return err
-			}
-			in := snap.Inputs
-			in.Revision, in.Reclose, in.DrawdownEnabled, in.IngestComplete = snap.Revision+1, true, s.cfg.DrawdownEnabled, true
-			in.RunID, in.ClosedAt = runID, s.cfg.Now()
-			if err := s.saveRevision(ctx, in, snap.NextSeq, domain.SettlementLateReclose); err != nil {
-				return err
-			}
-			done = true
-			return nil
+			var err error
+			_, done, err = s.RecloseInTx(ctx, k, runID)
+			return err
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("re-close %s %s: %w", k.TenantID, k.PeriodStart.Format(time.RFC3339), err))
@@ -457,5 +474,53 @@ func (s *CloseService) Reclose(ctx context.Context) (int, error) {
 	if _, err := s.SettlePending(ctx, ""); err != nil {
 		errs = append(errs, err)
 	}
+	if err := s.auditRun(ctx, "late-usage-reclose", auditTarget{"job_run", runID},
+		map[string]any{"run_id": runID, "reclosed": n, "beyond_window": beyond, "failures": len(errs)}); err != nil {
+		errs = append(errs, err)
+	}
 	return n, errors.Join(errs...)
+}
+
+// RecloseInTx writes the next revision of a closed period in the caller's
+// transaction, which must hold the tenant lock (§9.1, §9.4, §8.12): totals,
+// a late_reclose settlement for any rise of addon_consumed, and
+// UsagePeriodClosed. It reports false when the period is not closed.
+func (s *CloseService) RecloseInTx(ctx context.Context, k port.PeriodKey, runID string) (int, bool, error) {
+	snap, err := s.d.Store.Snapshot(ctx, k)
+	if err != nil || !snap.Found || snap.Status != domain.PeriodClosed || snap.LastTotal == nil {
+		return 0, false, err
+	}
+	in := snap.Inputs
+	in.Revision, in.Reclose, in.DrawdownEnabled, in.IngestComplete = snap.Revision+1, true, s.cfg.DrawdownEnabled, true
+	in.RunID, in.ClosedAt = runID, s.cfg.Now()
+	if err := s.saveRevision(ctx, in, snap.NextSeq, domain.SettlementLateReclose); err != nil {
+		return 0, false, err
+	}
+	return in.Revision, true, nil
+}
+
+type auditTarget struct{ typ, id string }
+
+// auditRun writes the AL-5 commercial.cross_tenant_job.ran entry of a job
+// run under platform_tenant (§8.6 step 7, §10.6), in its own transaction
+// after the run's work (one entry per run, not per tenant). counts must
+// hold run_id. A failure is returned, so the job reports it and exits
+// non-zero; the run's own changes are already committed.
+func (s *CloseService) auditRun(ctx context.Context, job string, t auditTarget, counts map[string]any) error {
+	if s.d.Audit == nil {
+		return nil
+	}
+	counts["job"] = job
+	runID, _ := counts["run_id"].(string)
+	err := s.d.Tx.RunInTx(context.WithoutCancel(ctx), func(ctx context.Context) error {
+		return s.d.Audit.Enqueue(ctx, domain.AuditEntry{
+			TenantID: domain.PlatformTenantID, EntryType: domain.AuditCrossTenantJobRan, Action: job + ".completed",
+			SourceEventType: domain.AuditSourceJobRan, TargetType: t.typ, TargetID: t.id, OccurredAt: s.cfg.Now(), Metadata: counts,
+			KeyParts: []string{job, runID},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("audit %s: %w", job, err)
+	}
+	return nil
 }

@@ -16,7 +16,14 @@ import (
 // CloseStore implements port.CloseStore and port.SettlementStore. The close
 // jobs run it on the sysPool; UM-I2 runs its settlement and snapshot
 // methods on the app pool with the tenant bound (RLS admits that tenant).
-type CloseStore struct{}
+type CloseStore struct {
+	// LateWindow is LATE_RECORD_REVISION_WINDOW: a snapshot counts only the
+	// late records ingested before period_end + LateWindow. Later ones are
+	// beyond the window, left to reconciliation (§9.4), so an operator
+	// correction's re-close of an old period does not fold them in. Zero:
+	// no bound.
+	LateWindow time.Duration
+}
 
 var (
 	_ port.CloseStore      = CloseStore{}
@@ -117,7 +124,7 @@ func storedLimits(tenantID string, version int64, raw []byte, tier *string, tria
 // settlement, failed ones too: a failed amount was reported and waits for the
 // operator's re-drive with its own request_id (§20.4), so it is never
 // reported again under a new one (USG-INV-8, B-44).
-func (CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.CloseSnapshot, error) {
+func (cs CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.CloseSnapshot, error) {
 	tx, err := txOf(ctx)
 	if err != nil {
 		return port.CloseSnapshot{}, err
@@ -162,13 +169,16 @@ func (CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.CloseS
 		return s, err
 	}
 	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(tokens_in + tokens_out), 0) FROM usage_events
-		WHERE tenant_id = $1 AND period_start = $2 AND late AND payer = 'tenant'`, key.TenantID, key.PeriodStart).
+		WHERE tenant_id = $1 AND period_start = $2 AND late AND payer = 'tenant'
+		  AND ($4::float8 = 0 OR ingested_at < $3::timestamptz + make_interval(secs => $4::float8))`,
+		key.TenantID, key.PeriodStart, s.Period.End, cs.LateWindow.Seconds()).
 		Scan(&in.LateTokens); err != nil {
 		return s, err
 	}
-	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(delta), 0) FROM usage_corrections
-		WHERE tenant_id = $1 AND period_start = $2 AND resource = 'llm_tokens'`, key.TenantID, key.PeriodStart).
-		Scan(&in.Corrections); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(delta) FILTER (WHERE resource = 'llm_tokens'), 0),
+			coalesce(sum(delta) FILTER (WHERE resource = 'api_requests'), 0)
+		FROM usage_corrections WHERE tenant_id = $1 AND period_start = $2`, key.TenantID, key.PeriodStart).
+		Scan(&in.Corrections, &in.APICorrections); err != nil {
 		return s, err
 	}
 	var version int64

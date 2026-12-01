@@ -113,6 +113,15 @@ func run() error {
 		return fmt.Errorf("open system pool: %w", err)
 	}
 
+	// The full resync's AL-5 entry (LLD §10.6); the api's drainer delivers it.
+	if err := postgres.InitAuditMetrics(log); err != nil {
+		return fmt.Errorf("init platform-audit metrics: %w", err)
+	}
+	auditSetup, err := postgres.NewAuditFromEnv(ctx, pool, log)
+	if err != nil {
+		return fmt.Errorf("platform-audit: %w", err)
+	}
+
 	ent, err := entitlementsclient.New(entitlementsclient.Config{
 		BaseURL:      os.Getenv("ENTITLEMENTS_BASE_URL"),
 		Timeout:      envx.Duration("ENTITLEMENTS_TIMEOUT", 2*time.Second),
@@ -143,7 +152,7 @@ func run() error {
 		Tx: postgres.NewTxRunner(pool), Store: postgres.SyncStore{}, Entitlements: ent,
 		Renderer: renderer, Ceilings: ceilings, APICount: apiCount,
 		Publisher: eventbus.NewPublisher(validator, "worker", gincommon.SpanTraceID), IDs: eventbus.IDs{},
-		Observer: metrics.Sync{},
+		Observer: metrics.Sync{}, Audit: auditSetup.Enqueuer,
 	}, service.SyncConfig{
 		RenderEnabled:  renderEnabled,
 		QuotaEvents:    envx.Bool("FEATURE_QUOTA_EVENTS", true),

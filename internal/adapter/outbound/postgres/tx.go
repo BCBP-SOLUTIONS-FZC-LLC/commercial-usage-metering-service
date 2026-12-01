@@ -3,11 +3,15 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
 )
 
@@ -52,9 +56,25 @@ func (r *TxRunner) RunInTx(ctx context.Context, fn func(ctx context.Context) err
 	if _, ok := TxFrom(ctx); ok {
 		return fn(ctx)
 	}
-	return pgcommon.RunInTxWithRetryOpts(ctx, r.pool, pgx.TxOptions{}, writeRetry, func(ctx context.Context, tx pgx.Tx) error {
+	err := pgcommon.RunInTxWithRetryOpts(ctx, r.pool, pgx.TxOptions{}, writeRetry, func(ctx context.Context, tx pgx.Tx) error {
 		return fn(WithTx(ctx, tx))
 	})
+	return markUnavailable(err)
+}
+
+// markUnavailable wraps a connection failure in domain.ErrDBUnavailable:
+// Postgres reporting the connection broken (SQLSTATE 08), a failed connect,
+// or a network error on the way (§5.5 DB_UNAVAILABLE).
+func markUnavailable(err error) error {
+	if err == nil || errors.Is(err, domain.ErrDBUnavailable) {
+		return err
+	}
+	var connErr *pgconn.ConnectError
+	var netErr net.Error
+	if pgcommon.IsConnectionException(err) || errors.As(err, &connErr) || errors.As(err, &netErr) {
+		return fmt.Errorf("%w: %w", domain.ErrDBUnavailable, err)
+	}
+	return err
 }
 
 func txOf(ctx context.Context) (pgx.Tx, error) {

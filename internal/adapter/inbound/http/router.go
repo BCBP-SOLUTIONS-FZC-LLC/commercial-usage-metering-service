@@ -44,6 +44,9 @@ type RouterConfig struct {
 
 	// Settlement enables UM-I2 (api process only).
 	Settlement *SettlementConfig
+	// Usage enables UM-T1 and UM-I1; Operator UM-O1, UM-O4, UM-O5, UM-O7.
+	Usage    *UsageConfig
+	Operator *OperatorConfig
 }
 
 // Router wraps a gin.Engine.
@@ -55,7 +58,7 @@ type Router struct {
 func (r *Router) Handler() http.Handler { return r.engine }
 
 // NewRouter builds the engine with gincommon's observability middlewares and
-// the health endpoints. Business routes (LLD §5) are added in later phases.
+// the health endpoints and the business routes (LLD §5).
 func NewRouter(cfg RouterConfig) *Router {
 	engine := gin.New()
 	// Route on the escaped path, so an encoded "/" never reaches a route that
@@ -75,6 +78,8 @@ func NewRouter(cfg RouterConfig) *Router {
 	if cfg.Settlement != nil {
 		engine.POST("/api/v1/internal/tenants/:id/usage/addon-settlements", settlementHandler(*cfg.Settlement))
 	}
+
+	registerUsageRoutes(engine, cfg.Usage, cfg.Operator)
 
 	if cfg.Docs.Enabled {
 		registerDocsRoutes(engine, cfg.Docs)

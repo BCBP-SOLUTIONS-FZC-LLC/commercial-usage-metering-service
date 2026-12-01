@@ -96,6 +96,7 @@ type SyncDeps struct {
 	Publisher    port.EventPublisher
 	IDs          port.IDGenerator
 	Observer     SyncObserver
+	Audit        port.AuditEnqueuer // optional: the full resync's AL-5 entry (§10.6)
 }
 
 // SyncService is the worker's limit path (LLD §8.2, §8.4, §8.4.1, §8.9). It
@@ -331,8 +332,18 @@ func (s *SyncService) Resync(ctx context.Context) (int, error) {
 	now := s.cfg.Now()
 	err := s.d.Tx.RunInTx(ctx, func(ctx context.Context) error {
 		var err error
-		n, err = s.d.Store.RequestResync(ctx, now.Add(-s.cfg.ResyncInterval), now)
-		return err
+		if n, err = s.d.Store.RequestResync(ctx, now.Add(-s.cfg.ResyncInterval), now); err != nil || n == 0 || s.d.Audit == nil {
+			return err
+		}
+		// One commercial.cross_tenant_job.ran per run that requested a
+		// re-read (§10.6), in the same transaction; a run with nothing due
+		// writes none (B-49).
+		runID := s.d.IDs.NewEventID()
+		return s.d.Audit.Enqueue(ctx, domain.AuditEntry{
+			TenantID: domain.PlatformTenantID, EntryType: domain.AuditCrossTenantJobRan, Action: "resync.completed",
+			SourceEventType: domain.AuditSourceJobRan, TargetType: "job_run", TargetID: runID, OccurredAt: now,
+			Metadata: map[string]any{"job": "resync", "run_id": runID, "tenants_requested": n}, KeyParts: []string{"resync", runID},
+		})
 	})
 	return n, err
 }

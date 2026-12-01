@@ -91,6 +91,15 @@ func run(job string) error {
 		return fmt.Errorf("open system pool: %w", err)
 	}
 	defer pool.Close()
+	// One AL-5 commercial.cross_tenant_job.ran per run (LLD §10.6); the api's
+	// drainer delivers it.
+	if err := postgres.InitAuditMetrics(log); err != nil {
+		return fmt.Errorf("init platform-audit metrics: %w", err)
+	}
+	auditSetup, err := postgres.NewAuditFromEnv(ctx, pool, log)
+	if err != nil {
+		return fmt.Errorf("platform-audit: %w", err)
+	}
 
 	ent, err := entitlementsclient.New(entitlementsclient.Config{
 		BaseURL: os.Getenv("ENTITLEMENTS_BASE_URL"), Timeout: envx.Duration("ENTITLEMENTS_TIMEOUT", 2*time.Second),
@@ -114,10 +123,13 @@ func run(job string) error {
 		return err
 	}
 
+	lateWindow := envx.Duration("LATE_RECORD_REVISION_WINDOW", 336*time.Hour)
+	closeStore := postgres.CloseStore{LateWindow: lateWindow}
 	svc := service.NewCloseService(service.CloseDeps{
-		Tx: postgres.NewTxRunner(pool), Store: postgres.CloseStore{}, Settlements: postgres.CloseStore{},
+		Tx: postgres.NewTxRunner(pool), Store: closeStore, Settlements: closeStore,
 		Limits: postgres.SyncStore{}, Entitlements: ent, APICount: apiCount, Watermark: watermark,
 		Publisher: eventbus.NewPublisher(validator, "job", gincommon.SpanTraceID), IDs: eventbus.IDs{}, Observer: metrics.Close{},
+		Audit: auditSetup.Enqueuer,
 	}, service.CloseConfig{
 		DrawdownEnabled: envx.Bool("FEATURE_ADDON_DRAWDOWN", false),
 		IngestGrace:     envx.Duration("PERIOD_CLOSE_INGEST_GRACE", 2*time.Minute),
@@ -126,7 +138,7 @@ func run(job string) error {
 		EntMaxAge:       envx.Duration("CLOSE_ENT_MAX_AGE", 5*time.Minute),
 		EntWait:         envx.Duration("CLOSE_ENT_WAIT", 60*time.Second),
 		Concurrency:     envx.Int("CLOSE_CONCURRENCY", 8),
-		LateWindow:      envx.Duration("LATE_RECORD_REVISION_WINDOW", 336*time.Hour),
+		LateWindow:      lateWindow,
 	})
 
 	start := time.Now()

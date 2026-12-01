@@ -1,4 +1,4 @@
-# Database schema (P1, P4, P5)
+# Database schema (P1, P4, P5, P6)
 
 Database `usage`. Design: LLD §4. Migrations: `internal/adapter/outbound/postgres/migrations/`, applied by `postgres.MigrateSchema` (the `cmd/migrate` Helm hook, `make migrate` locally) as **usage_migrate**, which owns every domain object.
 
@@ -20,7 +20,7 @@ A migration on `origin/main` is never edited (the guard hook blocks it). Add `NN
 | Role | Created by | Use |
 |---|---|---|
 | `usage_app` | IaC (`scripts/init-db.sql` locally) | App pool, RLS enforced, tenant bound per transaction |
-| `usage_system` | IaC | sysPool (BYPASSRLS): ingest, worker, jobs, the api's outbox runner and consumers, non-tenant operator routes. Only `internal/adapter/outbound/postgres/syspool` opens it; arch-lint keeps it out of `adapters_inbound` |
+| `usage_system` | IaC | sysPool (BYPASSRLS): ingest, worker, jobs, the api's outbox runner, consumers and audit drainer, non-tenant operator routes (UM-O7). Only `internal/adapter/outbound/postgres/syspool` opens it; arch-lint keeps it out of `adapters_inbound` |
 | `usage_migrate` | IaC | DDL. Owns the schema. Needs `CREATE` on schema `public` |
 
 `btree_gist` is created by IaC (`init-db.sql` locally); 000001 re-declares it `IF NOT EXISTS`.
@@ -31,7 +31,7 @@ A migration on `origin/main` is never edited (the guard hook blocks it). Add `NN
 
 `usage_current_tenant()` returns `app.tenant_id` as a uuid, or NULL when it is unset, empty, malformed or the nil UUID. RLS therefore **fails closed**, and the nil UUID is never a tenant (HLD §11.4). `pending_audit_entries` also admits `platform_tenant` (`…00b1`) on write only (platform-audit README §2).
 
-**For P6:** RLS fails closed by returning no rows, not by raising an error. A repository that forgets to bind a tenant therefore reads empty data. Tenant-scoped repositories must refuse to run without a bound tenant.
+**Known limit:** RLS fails closed by returning no rows, not by raising an error. A repository that forgets to bind a tenant therefore reads empty data (a route answers `404`, never another tenant's rows). The repositories do not check for a bound tenant themselves; every app-pool route binds `:id` with `port.WithTenant`, and `test/postgres` runs them through the app pool.
 
 The app pool binds the tenant through pgcommon (`set_config('app.tenant_id', …, true)`, PgBouncer mode). `postgres.AppPoolConfig` binds nothing for a context without a tenant or with the nil UUID.
 
@@ -102,6 +102,15 @@ The close job claims `closing` rows with `close_run_id IS NULL` as well as `open
 - **`closed_at`** comes from the database clock (like `usage_events.ingested_at`).
 - **Re-close detection is exact:** a closed period is re-closed when used + late + corrections differs from its latest `tokens_total` (B-34).
 - **UM-I2** runs on the app pool with the tenant bound. It uses `usage_app` grants under RLS: S I U on `tenant_metering` (ENT-I1 refresh) and `usage_periods` (open period), S I U on `addon_settlements`, S I on `idempotency_records`, S on `ingest_progress`. The advisory lock needs no grant.
+
+## Tenant and operator routes (P6)
+
+- **App pool, path tenant bound** (UM-T1, UM-I1, UM-O1, UM-O4, UM-O5). Reads: `tenant_metering`, `usage_periods`, `usage_events` (late tokens, for a re-close), `usage_counters`, `period_totals`, `addon_settlements`, `limit_sync_state`, `usage_corrections`, `ingest_progress`. No migration was needed: the P1 grants cover every write.
+- **UM-O4 on a closed period** runs the whole re-close on the app pool, in one transaction under the tenant advisory lock: `usage_corrections` I and U(`applied_revision`), `period_totals` I, `usage_periods` U, `addon_settlements` I, `outbox_events` I (`UsagePeriodClosed`), `pending_audit_entries` I (`commercial.usage.corrected`), `idempotency_records` S I; after commit, `addon_settlements` U when the `late_reclose` settlement is reported. A snapshot counts only late records ingested before `period_end + LATE_RECORD_REVISION_WINDOW` (B-46). `correction_id` is deterministic (B-46), and the insert is `ON CONFLICT (correction_id) DO NOTHING`.
+- **UM-O5** sets `tenant_metering.sync_requested_at` under the sync lock; the worker does the rest.
+- **UM-O7** is the one cross-tenant read: sysPool, `limit_sync_state` only.
+- **`idempotency_records`** is global (no RLS): UM-O4 and UM-O5 put the tenant in the key (`<route>:<tenant_id>:<key>`, B-51).
+- **AL-5 (`pending_audit_entries`):** tenant entries from the app pool (RLS `WITH CHECK`); `platform_tenant` entries from the jobs and the worker on the sysPool. The api's drainer reads every row on the sysPool. `CheckEnqueueAccess` runs at startup in api, worker and jobs.
 
 ## Partitions
 

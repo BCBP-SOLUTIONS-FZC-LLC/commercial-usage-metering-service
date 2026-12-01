@@ -133,8 +133,28 @@ func storeCalls(ctx context.Context, tenant string) map[string]error {
 	_, _, _, _, err = is2.Lookup(ctx, "k")
 	rec("Lookup", err)
 	rec("Save", is2.Save(ctx, "k", []byte{1}, 200, []byte(`{}`)))
+	qs := postgres.QueryStore{}
+	_, _, err = qs.ViewInputs(ctx, tenant, now)
+	rec("ViewInputs", err)
+	_, err = qs.MonthView(ctx, tenant, domain.MonthStart(now))
+	rec("MonthView", err)
+	_, err = qs.PeriodsOfMonth(ctx, tenant, domain.MonthStart(now))
+	rec("PeriodsOfMonth", err)
+	_, err = qs.SyncDrift(ctx, 1)
+	rec("SyncDrift", err)
+	_, _, err = qs.InsertCorrection(ctx, domain.Correction{ID: tenant, TenantID: tenant, PeriodStart: now,
+		Resource: domain.ResourceLLMTokens, Delta: 1, Reason: "r", OperatorID: tenant})
+	rec("InsertCorrection", err)
+	if auditQ != nil {
+		rec("AuditEnqueue", auditQ.Enqueue(ctx, domain.AuditEntry{TenantID: tenant, EntryType: domain.AuditUsageCorrected,
+			Action: "a", SourceEventType: "S", OccurredAt: now, KeyParts: []string{"x"}}))
+	}
 	return errs
 }
+
+// auditQ is set by TestStores_ErrorsSurface (Strict, so the library returns
+// database errors).
+var auditQ *postgres.AuditEnqueuer
 
 // Every store method needs the transaction RunInTx puts in the context, and
 // returns the database's error unchanged (so the caller rolls back and the
@@ -142,6 +162,7 @@ func storeCalls(ctx context.Context, tenant string) map[string]error {
 func TestStores_ErrorsSurface(t *testing.T) {
 	d := newDB(t)
 	tenant := newTenant()
+	auditQ = auditEnqueuer(t)
 
 	for name, err := range storeCalls(context.Background(), tenant) {
 		assert.ErrorIs(t, err, postgres.ErrNoTx, name)

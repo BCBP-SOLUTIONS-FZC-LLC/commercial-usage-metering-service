@@ -16,8 +16,8 @@ Guidance for Claude Code in the **Usage & Metering service** (`commercial-usage-
 | P3 | Usage-feed ingest (`cmd/ingest`); quota events; outbox (the inbox comes with the envelope consumers, P4) | **Built** |
 | P4 | Entitlements events; limit path; token-ceiling read-back; API sampling; lifecycle (`cmd/worker`) | **Built** |
 | P5 | Period close, settlements, UM-I2, `UsagePeriodClosed` (`cmd/jobs`) | **Built** |
-| P6 | Tenant, internal and operator APIs; AL-5 | — |
-| P7 | Reconciliation, trial-usage report, partitions, pruning | — |
+| P6 | Tenant, internal and operator APIs (UM-T1, UM-I1, UM-O1, UM-O4, UM-O5, UM-O7); AL-5 through platform-audit | **Built** |
+| P7 | Reconciliation (UM-O2, UM-O3), trial-usage report (UM-O6), partitions, pruning | — |
 | P8 | Full Helm chart, policies, alerts, runbooks | — |
 
 Update this table and the CHANGELOG in each phase's PR.
@@ -56,11 +56,12 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 
 ## Rules that matter most
 
-- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs, the api's outbox runner and consumers, and non-tenant operator routes use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
+- **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs, the api's outbox runner, consumers and audit drainer, and non-tenant operator routes (UM-O7) use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
 - **ENT-I3:** deterministic `request_id` (UUID v5 over tenant, period, kind, seq). A `pending` row is written before the call, and the call always sends the id stored on that row. Retry `409`, `5xx` and timeouts with the **same** id. `400`, `401`, `403`, `404`, `405` set `failed`. Any other 4xx is alerted (`client_error`) but retried (LLD §18.1.2).
 - **ENT-I1:** only `404` with `errorCode: "NOT_FOUND"` is an unknown tenant. `ROUTE_NOT_FOUND`, `405` and other `4xx` are client defects (LLD §8.4 step 2).
 - **Conversion:** `converted_at` is the `TenantConverted` envelope `time`, the moment Entitlements resets at (LLD §8.8). `FEATURE_CONVERSION_RESET=true`.
-- **Operator routes:** re-check `platform_operator` (membership in comma-joined `x-tenant-roles`); `reason` required on UM-O2, UM-O4, UM-O5 (LLD §10.4).
+- **Operator routes:** re-check `platform_operator` (membership in comma-joined `x-tenant-roles`) and `x-user-id` before any database access; `x-tenant-id == :id` on tenant routes, the nil UUID on the others; `reason` required on UM-O2, UM-O4, UM-O5 (LLD §10.4). Tenant routes run on the app pool with `port.WithTenant(:id)`; only UM-O7 (cross-tenant) is wired on the sysPool, in `cmd/server/usage.go`.
+- **AL-5:** entries go through `port.AuditEnqueuer` (`postgres.AuditEnqueuer` over platform-audit's outbox); the api's drainer delivers them. UM-O4 and the resync enqueue in the business transaction; the close jobs write one entry per run in a separate transaction after the run (also when the run aborts early), and a failed enqueue fails the job. Entry types, actors and targets: LLD §10.6 and rev-0.6 B-48.
 - **Pod identity:** every pod runs as ServiceAccount `commercial-usage-metering` with `app.kubernetes.io/name: commercial-usage-metering`; workloads differ by `app.kubernetes.io/component` (LLD §13.1). `test/helm` enforces it.
 - **`FEATURE_CONVERSION_RESET` must equal Entitlements' (LLD §8.8):** both default to `true` (P-6; Entitlements' reply of 1 Dec 2026, Entitlements PR #29). Don't deploy to an environment until Entitlements confirms `true` is deployed there. `false` is only ever set jointly, as a rollback. With the flags different, a conversion splits our period while the Gateway counter is not reset, and the `window_reset` restore resumes runs the Gateway still refuses.
 - **`UsagePeriodClosed` hold (Audit Log D-33):** don't enable period closes in a shared environment until Audit Log confirms the `usage-audit-q` filter is set there. A new `usage-events` type that should be audited is handed off to Audit Log before it is published.
@@ -89,4 +90,4 @@ Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <s
 - **`docs-consistency-reviewer`**: docs against code and each other.
 - **`contract-checker`**: this service's contracts against Entitlements, IAM, the AI team, Platform edge, Billing and Audit Log.
 
-Reference files: [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions; P4: limit path; P5: period close). More (key files, API and events, flows, operations) are added as the phases that need them land.
+Reference files: [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions; P4: limit path; P5: period close; P6: tenant and operator routes, AL-5). More (key files, API and events, flows, operations) are added as the phases that need them land.

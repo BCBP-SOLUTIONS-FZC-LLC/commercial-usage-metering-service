@@ -6,6 +6,27 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ## [Unreleased]
 
+### Added — P6 tenant, internal and operator APIs; AL-5
+
+- **UM-T1** `GET /api/v1/tenants/:id/usage` and **UM-I1** `GET /api/v1/internal/tenants/:id/usage` (§5.4): the open period's usage, limit (V + Sc), remaining, plan quota and add-on split, status (`QUOTA_WARNING_PCT`), activation per target and ingest freshness.
+  - UM-T1 needs `tenant_owner` or `tenant_admin` in `x-tenant-roles` (membership) and `x-tenant-id == :id`. UM-I1 admits the principals in `INTERNAL_READ_PRINCIPALS` (default Entitlements and Billing), from the last `X-Forwarded-Client-Cert` element.
+  - Both read on the app pool with the path tenant bound. `404 TENANT_NOT_METERED` when the tenant has no open period or no ENT-I1 read yet (B-53). `addon.balance_remaining` is C − A (§8.5).
+  - Every new route, and UM-I2, answers `503 DB_UNAVAILABLE` on a lost database connection (§5.5), 500 otherwise.
+- **Operator routes** (§5.3, §10.4). Every one re-checks `platform_operator` and `x-user-id` before any database access; tenant routes need `x-tenant-id == :id`, the others the nil UUID.
+  - **UM-O1** `GET …/operator/tenants/:id/usage?month=YYYY-MM`: per period, counters and every closed revision with its limits; settlements, corrections and sync state (B-51). `400 INVALID_MONTH`, `404 PERIOD_NOT_FOUND`.
+  - **UM-O4** `POST …/usage/corrections` (§8.12): `Idempotency-Key`, `reason` required. One transaction under the tenant lock inserts the correction, re-closes a closed period (revision + 1, `UsagePeriodClosed`, a `late_reclose` settlement if add-on use rises, reported after commit) and enqueues `commercial.usage.corrected`. A period not closed applies it at its close (B-46). `201 {correction_id, applied_revision}`; `400 CORRECTION_BELOW_ZERO`, `REASON_REQUIRED`, `INVALID_MONTH`, `VALIDATION_FAILED`; `404 PERIOD_NOT_FOUND`; `409 IDEMPOTENCY_KEY_REUSED` (also for the same `correction_id` with a different correction after 24 h). A duplicate answers as the first request, before the below-zero check.
+  - **UM-O5** `POST …/usage/limit-sync`: `Idempotency-Key`, `reason` required. Records a sync request for the worker; `202 {desired_version}` (B-47).
+  - **UM-O7** `GET /api/v1/operator/usage/sync-drift?limit=`: targets whose acknowledged version lags, worst first, on the sysPool.
+  - UM-O4 and UM-O5 replay their stored response for 24 h under a tenant-scoped key; `409 IDEMPOTENCY_KEY_REUSED`.
+- **AL-5 through platform-audit v0.1.2** (§10.6), outbox mode:
+  - `commercial.usage.corrected` (actor the operator, target `{usage_correction, <id>}`) in UM-O4's transaction.
+  - `commercial.cross_tenant_job.ran` (actor `CommercialSystemActor()`, `platform_tenant`) once per run of `period-close`, `period-close-catchup` and `late-usage-reclose` (also a run that aborts early; a failed enqueue fails the job), and once per resync run that requested a re-read (B-48, B-49).
+  - The api runs the drainer on the sysPool. `AUDIT_LOG_BASE_URL` unset: delivery off, entries wait. `AUDIT_SOURCE_SERVICE` and `AUDIT_CALLER_DOMAIN` default to `commercial-usage-metering` and `commercial`. Startup checks enqueue access in api, worker and jobs.
+- **Domain and ports:** `BuildUsageView`, `CorrectionID` (UUID v5), `AuditEntry`; `port.QueryStore`, `port.AuditEnqueuer`; `CloseService.RecloseInTx`. `api_requests_total` at close includes API corrections.
+- **Re-close window:** a snapshot counts only late records ingested before `period_end + LATE_RECORD_REVISION_WINDOW` (`CloseStore.LateWindow`), so an operator correction to an old period does not fold in late records left to reconciliation (B-46).
+- **Swagger** regenerated (the six P6 routes; seven with UM-I2).
+- **Not in P6:** UM-O2, UM-O3 (reconciliation) and UM-O6 (trial-usage report) come with P7. The UM-T1 Valkey cache (§6) is not built (B-50). AuthorizationPolicy and NetworkPolicy for the new routes come in P8.
+
 ### Added — P5 period close, add-on settlements, UM-I2
 
 - **`cmd/jobs --job=<name>`** (CronJobs, sysPool, `PG_JOB_STATEMENT_TIMEOUT`; `make run-job JOB=…`). Each job exits non-zero when any tenant failed.

@@ -42,3 +42,15 @@ var (
 	// Entitlements keeps the pack instead of expiring it unsettled (B-33).
 	ErrSettlementDisabled = errors.New("usage: add-on drawdown disabled")
 )
+
+// Operator and query outcomes (LLD §5.5, §17).
+var (
+	ErrReasonRequired      = errors.New("usage: reason required")
+	ErrCorrectionBelowZero = errors.New("usage: correction would take a total below zero")
+	ErrPeriodNotFound      = errors.New("usage: period not found")
+	ErrInvalidMonth        = errors.New("usage: invalid month")
+	ErrInvalidCorrection   = errors.New("usage: invalid correction")
+	// ErrDBUnavailable wraps a database connection failure: 503
+	// DB_UNAVAILABLE (§5.5), so the caller retries.
+	ErrDBUnavailable = errors.New("usage: database unavailable")
+)

@@ -18,6 +18,8 @@ type CloseInputs struct {
 	Corrections  int64 // Σ usage_corrections.delta (llm_tokens)
 	UsedPlatform int64 // payer=platform, never counted (USG-INV-4)
 	APIRequests  int64 // the final API sample (§8.2 step 4)
+	// APICorrections is Σ usage_corrections.delta for api_requests (UM-O4).
+	APICorrections int64
 
 	// Limits is the last ENT-I1 read; LimitKnown is false when none exists
 	// (the period is closed with null limits and no add-on accounting).
@@ -102,7 +104,7 @@ func ComputeClose(in CloseInputs) (PeriodTotals, error) {
 	t := PeriodTotals{
 		TenantID: in.TenantID, Period: in.Period, Revision: in.Revision,
 		PlanCode: in.PlanCode, IsTrial: in.IsTrial,
-		TokensTotal: tokens, TokensPlatform: in.UsedPlatform, APIRequestsTotal: max(0, in.APIRequests),
+		TokensTotal: tokens, TokensPlatform: in.UsedPlatform, APIRequestsTotal: max(0, in.APIRequests+in.APICorrections),
 		AddonSettledMid: in.SettledMid, CorrectionsTotal: in.Corrections,
 		IngestComplete: in.IngestComplete, RunID: in.RunID, ClosedAt: in.ClosedAt,
 	}

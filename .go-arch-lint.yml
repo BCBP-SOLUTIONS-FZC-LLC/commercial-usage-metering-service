@@ -239,5 +239,6 @@ deps:
       - gincommon
       - pgcommon
       - platformevents
+      - platformaudit
       - aws
       - redis

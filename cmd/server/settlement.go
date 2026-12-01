@@ -20,15 +20,7 @@ const defaultSettlementCaller = "cluster.local/ns/commercial/sa/commercial-entit
 
 // settlementConfig wires UM-I2 on the app pool: the route binds its path
 // tenant, so RLS admits only that tenant's rows (LLD §4.3, §8.7).
-func settlementConfig(pool *pgcommon.Pool) (*httpadapter.SettlementConfig, error) {
-	ent, err := entitlementsclient.New(entitlementsclient.Config{
-		BaseURL: os.Getenv("ENTITLEMENTS_BASE_URL"), Timeout: envx.Duration("ENTITLEMENTS_TIMEOUT", 2*time.Second),
-		DrawdownTimeout: envx.Duration("ENTITLEMENTS_DRAWDOWN_TIMEOUT", 12*time.Second),
-		ServiceToken:    os.Getenv("ENTITLEMENTS_SERVICE_TOKEN"), Observe: metrics.ObserveEntitlementsRequest,
-	})
-	if err != nil {
-		return nil, err
-	}
+func settlementConfig(pool *pgcommon.Pool, ent *entitlementsclient.Client) *httpadapter.SettlementConfig {
 	tx := postgres.NewTxRunner(pool)
 	svc := service.NewSettlementService(service.SettleDeps{
 		Tx: tx, Store: postgres.CloseStore{}, Settlements: postgres.CloseStore{}, Sync: postgres.SyncStore{},
@@ -41,5 +33,15 @@ func settlementConfig(pool *pgcommon.Pool) (*httpadapter.SettlementConfig, error
 		Settler:         svc,
 		Idempotency:     service.NewIdempotency(tx, postgres.IdempotencyStore{}),
 		CallerPrincipal: envx.String("SETTLEMENT_CALLER_PRINCIPAL", defaultSettlementCaller),
-	}, nil
+	}
+}
+
+// newEntitlementsClient is ENT-I1 and ENT-I3 for the api (UM-I2 and the
+// re-close of a corrected period).
+func newEntitlementsClient() (*entitlementsclient.Client, error) {
+	return entitlementsclient.New(entitlementsclient.Config{
+		BaseURL: os.Getenv("ENTITLEMENTS_BASE_URL"), Timeout: envx.Duration("ENTITLEMENTS_TIMEOUT", 2*time.Second),
+		DrawdownTimeout: envx.Duration("ENTITLEMENTS_DRAWDOWN_TIMEOUT", 12*time.Second),
+		ServiceToken:    os.Getenv("ENTITLEMENTS_SERVICE_TOKEN"), Observe: metrics.ObserveEntitlementsRequest,
+	})
 }
