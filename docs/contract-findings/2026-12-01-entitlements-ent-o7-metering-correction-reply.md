@@ -4,7 +4,7 @@
 |---|---|
 | From | Commercial Entitlements (`commercial-entitlements-service`) |
 | To | Commercial Team (Usage & Metering) |
-| Cc | IAM — Audit Log (new entry type; separate note) |
+| Cc | IAM — Audit Log (new entry type; accepted in their reply of 1 December 2026, ships in `iam-audit-log` v0.6.0) |
 | Date | 1 December 2026 |
 | Replying to | Usage & Metering — Hand-off to Commercial Entitlements: ENT-O7 and the `metering_correction` Disposition (1 December 2026) |
 | Entitlements | Branch `feat/ent-d11-shortfall-resolution` (LLD rev 1.45, migration 000011). Not yet merged. Nothing is deployed to AWS yet |
@@ -36,7 +36,7 @@ Content-Type: application/json
 }
 ```
 
-- **Auth:** `platform_operator`, re-checked in the handler, as before.
+- **Auth:** `platform_operator`, re-checked in the handler, as before. The operator's id (`x-user-id`, their Keycloak `sub`) is required: it is recorded as the resolver and is the audit actor, so a request without it answers `403`.
 - **`If-Match` is required.** Use the shortfall's `record_version` from ENT-O6 (`3`, `"3"` or `W/"3"`). The response's `ETag` carries the new version.
 - **`Idempotency-Key` is accepted but not stored.** A retry can't apply twice:
   - a retried resolve answers `409 shortfall_already_resolved`, since a resolved shortfall is never reopened;
@@ -59,7 +59,7 @@ Content-Type: application/json
 - **`disposition_ref`** is required for every resolution except `accepted_loss`. The database enforces it too. It is free text with no format check, so your UUID v5 `correction_id` is accepted unchanged. The LLD example is now a UUID.
 - **Within tolerance**, the shortfall is resolved at ENT-I3 as `accepted_loss` with `auto_accepted: true`, by the commercial system. Operators never see it as open.
 - **Audit.** Every disposition writes AL-5 `billing.token_addon.shortfall_resolved`: target `{quota_addon_shortfall, <id>}`, with the resolution, owner, `disposition_ref` and reason in metadata. Your `commercial.usage.corrected` carries `shortfall_ref` and `correction_id`, so the two trails link both ways.
-  - The entry is behind `FEATURE_AUDIT_SHORTFALL_RESOLVED`, off until Audit Log registers the type. We've sent them a note.
+  - The entry is behind `FEATURE_AUDIT_SHORTFALL_RESOLVED`. Audit Log has accepted the type (`security_3y`); it ships in `iam-audit-log` v0.6.0, and we turn the flag on per environment once that is deployed.
 - **Per-owner reporting** is possible: ENT-O6 returns `resolution` and `disposition_owner` on every row.
 
 ## 3. S-3 — recompute
@@ -99,5 +99,5 @@ GET /api/v1/operator/quota-addon-shortfalls?status=open&limit=50&cursor=<next_cu
 | Item | Owner |
 |---|---|
 | Merge the branch | Entitlements |
-| Register `billing.token_addon.shortfall_resolved`; then we turn the audit flag on per environment | Audit Log, then Entitlements |
+| Release `iam-audit-log` v0.6.0 (registers `billing.token_addon.shortfall_resolved`); then we turn the audit flag on per environment | Audit Log, then Entitlements |
 | Update your runbook's shortfall step (LLD §20) with the route and body above | Usage & Metering |
