@@ -8,7 +8,7 @@
 | Checked | `commercial-entitlements-service` `origin/main` @ `dc1a6d8`: `internal/adapter/inbound/http/router.go`, `internal/adapter/inbound/http/dto.go`, `internal/core/domain/shortfall.go`, `internal/core/service/addon.go`, `internal/adapter/outbound/postgres/migrations/000001_initial_schema.up.sql`, `docs/lld/commercial-lld-entitlements-service.md`. Commercial HLD v0.73 (`d0029eb`) §11.4 |
 | Our side | UM-O4 (metering corrections) is built: phase P6, branch `feat/usage-metering-p3-p8`, commit `6a368e5`. Our LLD rev 0.5 §8.12 and the runbook use your ENT-O7 to close a shortfall as `metering_correction` |
 | Severity | Low to medium. Nothing breaks on the wire, but a metering correction cannot be recorded the way ENT-D11 and your LLD describe, and the operator route in the HLD and both runbooks is not the one deployed |
-| Status | **Sent 1 Dec 2026, awaiting reply** |
+| Status | **Answered, 1 Dec 2026:** all five accepted; ENT-D11 built as the LLD and HLD §11.4 specify (`PATCH …/quota-addon-shortfalls/:shortfall_id` with `If-Match`, `resolution` and derived `disposition_owner`; cross-tenant ENT-O6; recompute only for `entitlement_correction`; UUID example). On branch `feat/ent-d11-shortfall-resolution` (LLD 1.45, migration 000011), uncommitted in their checkout when checked. Reply: `2026-12-01-entitlements-ent-o7-metering-correction-reply.md` |
 
 ## Summary
 
