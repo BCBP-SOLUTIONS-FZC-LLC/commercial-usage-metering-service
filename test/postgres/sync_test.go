@@ -24,9 +24,12 @@ import (
 // ── fakes for the worker's outside world ──────────────────────────────────
 
 type fakeEnt struct {
-	mu   sync.Mutex
-	sets map[string]domain.EffectiveLimits
-	errs map[string]error
+	mu        sync.Mutex
+	sets      map[string]domain.EffectiveLimits
+	errs      map[string]error
+	drawdowns []domain.Drawdown
+	ddErr     error
+	covered   func(d domain.Drawdown) int64 // default: all of it
 }
 
 func (f *fakeEnt) EffectiveLimits(_ context.Context, id string) (domain.EffectiveLimits, error) {
@@ -42,8 +45,18 @@ func (f *fakeEnt) EffectiveLimits(_ context.Context, id string) (domain.Effectiv
 	return e, nil
 }
 
-func (f *fakeEnt) RecordDrawdown(context.Context, domain.Drawdown) (domain.DrawdownResult, error) {
-	return domain.DrawdownResult{}, errors.New("not in P4")
+func (f *fakeEnt) RecordDrawdown(_ context.Context, d domain.Drawdown) (domain.DrawdownResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.drawdowns = append(f.drawdowns, d)
+	if f.ddErr != nil {
+		return domain.DrawdownResult{}, f.ddErr
+	}
+	covered := d.Tokens
+	if f.covered != nil {
+		covered = f.covered(d)
+	}
+	return domain.DrawdownResult{DrawdownID: "dd-" + d.RequestID[:8], TokensCovered: covered, RecordedAt: time.Now().UTC()}, nil
 }
 
 type fakeRenderer struct {

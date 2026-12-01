@@ -15,7 +15,7 @@ Guidance for Claude Code in the **Usage & Metering service** (`commercial-usage-
 | P2 | Domain (periods, quota evaluation §8.3, add-on accounting §8.5, settlement request ids, effective limits); Entitlements client (ENT-I1, ENT-I3); first metric | **Built** |
 | P3 | Usage-feed ingest (`cmd/ingest`); quota events; outbox (the inbox comes with the envelope consumers, P4) | **Built** |
 | P4 | Entitlements events; limit path; token-ceiling read-back; API sampling; lifecycle (`cmd/worker`) | **Built** |
-| P5 | Period close, settlements, UM-I2, `UsagePeriodClosed` (`cmd/jobs`) | — |
+| P5 | Period close, settlements, UM-I2, `UsagePeriodClosed` (`cmd/jobs`) | **Built** |
 | P6 | Tenant, internal and operator APIs; AL-5 | — |
 | P7 | Reconciliation, trial-usage report, partitions, pruning | — |
 | P8 | Full Helm chart, policies, alerts, runbooks | — |
@@ -37,6 +37,7 @@ make migrate        # apply migrations (DATABASE_MIGRATE_URL, usage_migrate)
 make run            # api on :8080 (HTTP_PORT), metrics on :9090 (needs docker-up: floci consumer queues)
 make run-ingest     # ingest (needs docker-up: floci gateway-usage-q)
 make run-worker     # worker (leader-elected; FEATURE_LIMIT_RENDER off by default)
+make run-job JOB=period-close  # a CronJob: period-close | period-close-catchup | late-usage-reclose
 make ci             # tidy, fmt-check, vet, lint, arch-lint, check-metrics, invariant-checks, test-ci, coverage-gate (95 %), build
 make test-unit      # no Docker
 make test-postgres  # schema, RLS, grants, invariants (testcontainers)
@@ -88,4 +89,4 @@ Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <s
 - **`docs-consistency-reviewer`**: docs against code and each other.
 - **`contract-checker`**: this service's contracts against Entitlements, IAM, the AI team, Platform edge, Billing and Audit Log.
 
-Reference files: [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions; P4: limit path). More (key files, API and events, flows, operations) are added as the phases that need them land.
+Reference files: [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions; P4: limit path; P5: period close). More (key files, API and events, flows, operations) are added as the phases that need them land.

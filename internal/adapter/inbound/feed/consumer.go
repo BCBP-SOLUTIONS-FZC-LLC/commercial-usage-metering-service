@@ -143,6 +143,7 @@ func (c *Consumer) Poll(ctx context.Context) error {
 		return err
 	}
 	if len(out.Messages) == 0 {
+		c.obs.Lag(0) // drained: no lag (UM-I2 reads it, §8.7 step 2)
 		return nil
 	}
 	return c.process(context.WithoutCancel(ctx), out.Messages)

@@ -71,12 +71,14 @@ func (r SyncRow) Acked() bool {
 
 // RestoreCandidate is a counter waiting for its restore (§8.4 step 6).
 type RestoreCandidate struct {
-	Key         CounterKey
-	Cause       domain.RestoreCause
-	Conversion  bool       // the counter's period ended at converted_at (§8.8)
-	ConvertedAt *time.Time // tenant_metering.converted_at
-	Current     Period     // the tenant's open period now
-	CurrentUsed int64      // used_tenant of the open period's counter for the resource
+	Key        CounterKey
+	Cause      domain.RestoreCause
+	Conversion bool // the counter's period ended at converted_at (§8.8)
+	// ResetAt is the window reset's moment for a window_reset restore: the
+	// counter's period_end (the 1st, or converted_at, §8.6, §8.8).
+	ResetAt     *time.Time
+	Current     Period // the tenant's open period now
+	CurrentUsed int64  // used_tenant of the open period's counter for the resource
 	// CurrentSampledAt is the open period's API counter's last sample (§8.2).
 	CurrentSampledAt *time.Time
 	Target           SyncRow
@@ -176,7 +178,8 @@ type SyncStore interface {
 	SetAPISample(ctx context.Context, key CounterKey, sample int64, now time.Time) (CounterRow, bool, error)
 
 	// Gauges reads the values of the worker's gauges (§11.2).
-	Gauges(ctx context.Context, now time.Time) (SyncGauges, error)
+	// overdueAfter is PERIOD_OVERDUE_AFTER (periods_overdue, §8.6).
+	Gauges(ctx context.Context, now time.Time, overdueAfter time.Duration) (SyncGauges, error)
 }
 
 // SyncGauges are the worker's gauge values (§11.2).
@@ -187,6 +190,7 @@ type SyncGauges struct {
 	RestoresHeld      map[domain.Resource]int
 	PendingSyncs      int
 	OldestSyncRequest time.Duration
+	PeriodsOverdue    int // not closed PERIOD_OVERDUE_AFTER after their end (§8.6)
 }
 
 // ErrTargetNotConfigured is returned by a LimitRenderer for a target with no

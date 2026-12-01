@@ -23,6 +23,8 @@ func TestEntitlementsRequests(t *testing.T) {
 	Sync{}.RenderLatency(domain.TargetIngressAPI, time.Second)
 	Sync{}.APISample(true)
 	Sync{}.Gauges(port.SyncGauges{})
+	Close{}.PeriodClosed(time.Second)
+	Close{}.Settlement(domain.SettlementPeriodClose, "recorded", 1)
 
 	// gincommon establishes the identity and registerer, as cmd/*/main.go does.
 	log, err := logger.NewLogger("dev")
@@ -91,4 +93,19 @@ func TestObservers(t *testing.T) {
 	assert.Equal(t, 90.0, testutil.ToFloat64(CeilingMissingMaxAgeSeconds))
 	assert.Equal(t, 1.0, testutil.ToFloat64(RestoresHeld.WithLabelValues("llm_tokens")))
 	assert.Equal(t, 1.0, testutil.ToFloat64(QuotaEventsTotal.WithLabelValues("TenantQuotaRestored", "api_requests")))
+}
+
+func TestCloseObserver(t *testing.T) {
+	registerForTest(t)
+	c := Close{}
+	c.PeriodClosed(2 * time.Second)
+	c.Settlement(domain.SettlementPeriodClose, "recorded", 400_000)
+	c.Settlement(domain.SettlementPeriodClose, "retry", 0)
+	c.LateBeyondWindow(0)
+	c.LateBeyondWindow(3)
+	assert.Equal(t, 400_000.0, testutil.ToFloat64(AddonTokensReportedTotal.WithLabelValues("period_close")))
+	assert.Equal(t, 1.0, testutil.ToFloat64(AddonSettlementsTotal.WithLabelValues("period_close", "retry")))
+	assert.Equal(t, 3.0, testutil.ToFloat64(LateRecordsTotal.WithLabelValues("true")))
+	Sync{}.Gauges(port.SyncGauges{PeriodsOverdue: 2})
+	assert.Equal(t, 2.0, testutil.ToFloat64(PeriodsOverdue))
 }

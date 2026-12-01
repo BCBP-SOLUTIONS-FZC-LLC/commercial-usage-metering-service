@@ -6,6 +6,48 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ## [Unreleased]
 
+### Added — P5 period close, add-on settlements, UM-I2
+
+- **`cmd/jobs --job=<name>`** (CronJobs, sysPool, `PG_JOB_STATEMENT_TIMEOUT`; `make run-job JOB=…`). Each job exits non-zero when any tenant failed.
+  - **`period-close`** (§8.6):
+    - Marks ended open periods `closing` with the run id.
+    - Takes the final API sample (§8.2 step 4).
+    - Waits for `gateway-usage-q` to drain, from `PERIOD_CLOSE_INGEST_GRACE` after the boundary for at most `PERIOD_CLOSE_MAX_WAIT`, and records `ingest_complete`.
+    - Refreshes an ENT-I1 read older than `CLOSE_ENT_MAX_AGE`, retrying for up to `CLOSE_ENT_WAIT` (B-40).
+  - **Per-tenant close:** one transaction under the tenant advisory lock (§9.1), with the period and its counters locked.
+    - Inside it: `period_totals` revision 1, a `pending` settlement when N > 0, `UsagePeriodClosed`, and `closed`. Exceeded counters are armed for the `window_reset` restore.
+    - Runs `CLOSE_CONCURRENCY` tenants at a time.
+    - Afterwards ENT-I3 is called for every pending settlement, then every tenant gets a sync request, so the worker renders the new month and emits the restores (§8.6 steps 4–6).
+  - **`period-close-catchup`:** closes periods overdue by `PERIOD_OVERDUE_AFTER` and retries pending settlements with their stored `request_id` (USG-INV-8).
+  - **`late-usage-reclose`** (§9.4): writes revision + 1 for every closed period inside `LATE_RECORD_REVISION_WINDOW` whose total (used + late + corrections) differs from its latest revision. It adds a `late_reclose` settlement for the rise of `addon_consumed`, and a `UsagePeriodClosed` with the new revision. Late records outside the window are counted in `late_records_total{beyond_window="true"}`.
+- **Settlements** (§4.2.6, §18.1.2): a `pending` row is written before the call. A non-retryable 4xx makes it `failed`; anything else stays pending and is retried.
+- **UM-I2** `POST /api/v1/internal/tenants/:id/usage/addon-settlements` (§5.4, §8.7), on the app pool with the path tenant bound for RLS:
+  - **Admission:** only `SETTLEMENT_CALLER_PRINCIPAL`, taken from the last `X-Forwarded-Client-Cert` element.
+  - **Idempotency:** `Idempotency-Key` with a 24-hour replay of a `200` (`idempotency_records`), and `409 IDEMPOTENCY_KEY_REUSED`.
+  - **Errors:** `503 INGEST_BEHIND` above `SETTLEMENT_MAX_INGEST_LAG`, `404 TENANT_NOT_METERED`, `503 ENTITLEMENTS_UNAVAILABLE`, `503 SETTLEMENT_DISABLED` while `FEATURE_ADDON_DRAWDOWN` is off (B-33, the default), `403 CALLER_NOT_ADMITTED`, `400 VALIDATION_FAILED`. Swagger regenerated.
+  - **Settling:** an earlier pending settlement is reported first. N is computed under the tenant lock, and ENT-I3 is called before answering.
+- **Domain:** `ComputeClose` (§8.5 at close and re-close) and the `UsagePeriodClosed` payload (§7.2.4).
+- **Schema:** `000004_close_inputs` adds `tenant_metering.entitlements_read_at` and `ingest_progress`. Ingest records its lag per consumer, throttled to every 5 s, and reports 0 lag on an empty receive.
+- **Restores:** a `window_reset` restore, for a month rollover as for a conversion, waits for evidence from after the reset.
+- **Metrics:**
+  - **Worker:** `periods_overdue`.
+  - **Jobs:** `period_close_duration_seconds`, `addon_settlements_total{kind,outcome}` and `addon_tokens_reported_total{kind}`. How CronJob metrics reach Prometheus is decided in P8.
+- **Not in P5:**
+  - AL-5 `commercial.cross_tenant_job.ran` (§8.6 step 7) comes in P6.
+  - The CronJob manifests come in P8.
+  - `UsagePeriodClosed` stays off in a shared environment until Audit Log confirms the `usage-audit-q` filter there (D-33).
+- **`periods_overdue`** follows `PERIOD_OVERDUE_AFTER` (the worker reads it too).
+- **Review fixes:**
+  - UM-I2 answers `INGEST_BEHIND` while an ended period is not closed, so a pack is never expired before its tokens are reported (B-42).
+  - Failed settlements stay in `S`, so they are never reported twice (B-44).
+  - ENT-I3 gets its own 12 s timeout (`ENTITLEMENTS_DRAWDOWN_TIMEOUT`, B-41).
+  - A month-rollover API restore no longer waits for an ingress ack that never comes (B-37).
+  - A re-close keeps the period's limits (B-45).
+  - Unknown limits are `{}`, not unlimited `null` (B-43).
+  - The ENT-I1 refresh wait is shared per run (B-40).
+  - Beyond-window late records are counted once.
+- **Departures from the LLD:** `docs/lld/rev-0.6-pending.md` B-31 to B-45.
+
 ### Added — P4 Entitlements events, limit path, ceiling read-back, API sampling, lifecycle
 
 - **Consumers in the api process** (`internal/adapter/inbound/consumer`; LLD §3, §7.3.2, §7.3.3):

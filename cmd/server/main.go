@@ -25,6 +25,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/metrics"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres/syspool"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
 
 	// Registers the Swagger spec with the swag runtime for the UI handler.
 	_ "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/docs/swagger"
@@ -99,10 +100,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// usage_app pool (RLS). No tenant is bound until the tenant routes arrive
-	// (P6): a context without one binds none, and RLS admits no row.
+	// usage_app pool (RLS). A route binds its path tenant with port.WithTenant;
+	// a context without one binds none, and RLS admits no row.
 	openCtx, cancelOpen := context.WithTimeout(context.Background(), poolOpenTimeout)
-	pool, err := postgres.NewAppPool(openCtx, nil, log)
+	pool, err := postgres.NewAppPool(openCtx, port.TenantFrom, log)
 	cancelOpen()
 	if err != nil {
 		log.Error("open app pool", map[string]interface{}{"error": err.Error()})
@@ -146,8 +147,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	settlement, err := settlementConfig(pool)
+	if err != nil {
+		log.Error("UM-I2", map[string]interface{}{"error": err.Error()})
+		os.Exit(1)
+	}
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
-		GinConfig: cfg,
+		GinConfig:  cfg,
+		Settlement: settlement,
 		Readiness: map[string]httpadapter.Pinger{
 			"postgres":        postgres.Pinger{Pool: pool},
 			"postgres_system": postgres.Pinger{Pool: sysPool},

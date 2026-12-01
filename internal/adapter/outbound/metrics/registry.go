@@ -65,6 +65,12 @@ var (
 	CeilingReadsTotal           *prometheus.CounterVec
 	RestoresHeld                *prometheus.GaugeVec
 	APISampleFailuresTotal      prometheus.Counter
+
+	// Period close and settlements (§8.6, §8.7, §9.4).
+	PeriodsOverdue             prometheus.Gauge
+	PeriodCloseDurationSeconds prometheus.Observer
+	AddonSettlementsTotal      *prometheus.CounterVec
+	AddonTokensReportedTotal   *prometheus.CounterVec
 )
 
 func must[T any](v T, err error) T {
@@ -141,6 +147,22 @@ func Register() {
 		APISampleFailuresTotal = must(gincommon.NewCounter(nil,
 			"commercial_usage_metering_api_sample_failures_total",
 			"API counter reads that failed (samples skipped, §8.2)."))
+		PeriodsOverdue = must(gincommon.NewGauge(nil,
+			"commercial_usage_metering_periods_overdue",
+			"Periods not closed more than PERIOD_OVERDUE_AFTER after their end."))
+		closeDur := must(gincommon.NewHistogramVec(nil,
+			"commercial_usage_metering_period_close_duration_seconds",
+			"Time to close one tenant period.",
+			[]float64{0.01, 0.05, 0.1, 0.5, 1, 5, 15, 60}))
+		PeriodCloseDurationSeconds = closeDur.WithLabelValues()
+		AddonSettlementsTotal = must(gincommon.NewCounterVec(nil,
+			"commercial_usage_metering_addon_settlements_total",
+			"ENT-I3 settlement attempts, by kind and outcome (recorded, failed, retry).",
+			"kind", "outcome"))
+		AddonTokensReportedTotal = must(gincommon.NewCounterVec(nil,
+			"commercial_usage_metering_addon_tokens_reported_total",
+			"Add-on tokens recorded by Entitlements through ENT-I3, by kind.",
+			"kind"))
 	})
 }
 
@@ -297,7 +319,37 @@ func (Sync) Gauges(g port.SyncGauges) {
 		CeilingMismatch.WithLabelValues(string(k)).Set(float64(n))
 	}
 	CeilingMissingMaxAgeSeconds.Set(g.MissingMaxAge.Seconds())
+	PeriodsOverdue.Set(float64(g.PeriodsOverdue))
 	for r, n := range g.RestoresHeld {
 		RestoresHeld.WithLabelValues(string(r)).Set(float64(n))
+	}
+}
+
+// Close implements the close jobs' and UM-I2's observer
+// (service.CloseObserver). No-ops before Register.
+type Close struct{}
+
+// PeriodClosed observes one tenant period's close.
+func (Close) PeriodClosed(d time.Duration) {
+	if PeriodCloseDurationSeconds != nil {
+		PeriodCloseDurationSeconds.Observe(d.Seconds())
+	}
+}
+
+// Settlement counts an ENT-I3 settlement attempt and the tokens recorded.
+func (Close) Settlement(kind domain.SettlementKind, outcome string, tokens int64) {
+	if AddonSettlementsTotal == nil {
+		return
+	}
+	AddonSettlementsTotal.WithLabelValues(string(kind), outcome).Inc()
+	if tokens > 0 {
+		AddonTokensReportedTotal.WithLabelValues(string(kind)).Add(float64(tokens))
+	}
+}
+
+// LateBeyondWindow counts late records left out of every revision (§9.4).
+func (Close) LateBeyondWindow(n int64) {
+	if LateRecordsTotal != nil && n > 0 {
+		LateRecordsTotal.WithLabelValues("true").Add(float64(n))
 	}
 }

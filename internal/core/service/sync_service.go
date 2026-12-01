@@ -34,6 +34,7 @@ type SyncConfig struct {
 	ResyncInterval time.Duration // RESYNC_INTERVAL
 	ENTReadRPS     int           // RESYNC_RPS: every ENT-I1 read of the worker
 	SyncPassBudget time.Duration // bounds one pass of sync requests (default 10 s)
+	OverdueAfter   time.Duration // PERIOD_OVERDUE_AFTER, for periods_overdue (default 65 min)
 	Now            func() time.Time
 	Sleep          func(ctx context.Context, d time.Duration) error
 }
@@ -62,6 +63,9 @@ func (c *SyncConfig) defaults() {
 	}
 	if c.ENTReadRPS <= 0 {
 		c.ENTReadRPS = 20
+	}
+	if c.OverdueAfter <= 0 {
+		c.OverdueAfter = 65 * time.Minute
 	}
 	if c.SyncPassBudget <= 0 {
 		c.SyncPassBudget = 10 * time.Second
@@ -554,16 +558,16 @@ func (s *SyncService) EmitRestores(ctx context.Context) (int, error) {
 // restoreAdmitted is USG-INV-5 for one candidate: no sync pending, the
 // target acknowledged the desired value, and that value leaves headroom
 // above the open period's used. For tokens the ceiling read back decides,
-// and a lower or missing one holds (§8.4.1 step 6). A window reset at
-// conversion also needs evidence from after the conversion: a ceiling read
-// back after it, and for API requests an ingress ack and a counter sample
-// after it, because the ingress counter is per calendar month (B-25).
+// and a lower or missing one holds (§8.4.1 step 6). A window reset (month
+// rollover or conversion) also needs evidence from after the reset: a
+// ceiling read back after it, and for API requests an ingress ack and a
+// counter sample after it (B-25, B-28).
 func restoreAdmitted(c port.RestoreCandidate) (*int64, bool) {
 	if c.TenantFrozen || !c.Target.Acked() || c.Target.Frozen {
 		return nil, false
 	}
 	after := func(t *time.Time) bool {
-		return c.ConvertedAt == nil || (t != nil && t.After(*c.ConvertedAt))
+		return c.ResetAt == nil || (t != nil && t.After(*c.ResetAt))
 	}
 	fresh := c.Cause != domain.RestoreWindowReset
 	limit := c.Target.Desired.ResourceLimit()
@@ -574,7 +578,10 @@ func restoreAdmitted(c port.RestoreCandidate) (*int64, bool) {
 		}
 		return limit, fresh || after(c.Target.ObservedAt)
 	}
-	if !fresh && (!after(c.Target.AckedAt) || !after(c.CurrentSampledAt)) {
+	// A month rollover leaves an unchanged budget unapplied (no new ack); the
+	// month-scoped ingress counter restarts by itself, so a fresh sample is
+	// the evidence. A conversion also needs the ingress acknowledged after it.
+	if !fresh && ((c.Conversion && !after(c.Target.AckedAt)) || !after(c.CurrentSampledAt)) {
 		return nil, false
 	}
 	return limit, limit == nil || *limit > c.CurrentUsed
@@ -707,7 +714,7 @@ func (s *SyncService) RefreshGauges(ctx context.Context) error {
 	var g port.SyncGauges
 	if err := s.d.Tx.RunInTx(ctx, func(ctx context.Context) error {
 		var err error
-		g, err = s.d.Store.Gauges(ctx, s.cfg.Now())
+		g, err = s.d.Store.Gauges(ctx, s.cfg.Now(), s.cfg.OverdueAfter)
 		return err
 	}); err != nil {
 		return err

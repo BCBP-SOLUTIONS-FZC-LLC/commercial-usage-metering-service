@@ -126,6 +126,9 @@ func run() error {
 		return fmt.Errorf("gateway-usage-q has no usable DLQ (RedrivePolicy): %w", err)
 	}
 
+	host, _ := os.Hostname()
+	obs := &progressObserver{Observer: metrics.Ingest{}, tx: postgres.NewTxRunner(pool), store: postgres.IngestProgressStore{},
+		consumer: envx.String("HOSTNAME", host), every: 5 * time.Second, now: time.Now}
 	consumer := feed.NewConsumer(feed.Config{
 		QueueURL: queueURL,
 		Workers:  envx.Int("INGEST_WORKERS", 2),
@@ -134,7 +137,7 @@ func run() error {
 			RequirePayer:  envx.Bool("INGEST_REQUIRE_PAYER", false),
 			TaskClassMap:  taskClasses,
 		},
-	}, sqsClient, dlq, ingest, metrics.Ingest{}, log)
+	}, sqsClient, dlq, ingest, obs, log)
 
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig: cfg,

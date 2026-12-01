@@ -181,6 +181,7 @@ func TestGrants_MatchTheMatrix(t *testing.T) {
 		"usage_app/usage_corrections":     "INSERT,SELECT",
 		"usage_app/idempotency_records":   "INSERT,SELECT",
 		"usage_app/purged_tenants":        "SELECT",
+		"usage_app/ingest_progress":       "SELECT",
 		"usage_app/outbox_events":         "INSERT",
 		"usage_app/pending_audit_entries": "INSERT,SELECT",
 		// usage_system (cross-tenant)
@@ -199,6 +200,7 @@ func TestGrants_MatchTheMatrix(t *testing.T) {
 		"usage_system/trial_usage_reports":     "INSERT,SELECT",
 		"usage_system/idempotency_records":     "DELETE,INSERT,SELECT",
 		"usage_system/purged_tenants":          "INSERT,SELECT",
+		"usage_system/ingest_progress":         "INSERT,SELECT,UPDATE",
 		"usage_system/usage_events_default":    "SELECT",
 		"usage_system/outbox_events":           "DELETE,INSERT,SELECT,UPDATE",
 		"usage_system/outbox_dead_letters":     "DELETE,INSERT,SELECT,UPDATE",
@@ -271,7 +273,7 @@ func TestMigrations_DownThenUpAgain(t *testing.T) {
 	d := newDB(t)
 	ctx := context.Background()
 	runner := &pgmigrate.Runner{FS: os.DirFS(repoFile("internal", "adapter", "outbound", "postgres", "migrations")), DSN: d.dsn["usage_migrate"]}
-	require.NoError(t, runner.Down(ctx, 3)) // every domain migration (000001–000003)
+	require.NoError(t, runner.Down(ctx, 4)) // every domain migration (000001–000004)
 	assert.Zero(t, queryInt(t, ctx, d.super, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public'
 		AND tablename IN ('tenant_metering', 'usage_events', 'period_totals', 'purged_tenants')`))
 	assert.Zero(t, queryInt(t, ctx, d.super, `SELECT count(*) FROM pg_policies WHERE tablename = 'pending_audit_entries'`))

@@ -75,7 +75,7 @@ func storeCalls(ctx context.Context, tenant string) map[string]error {
 	rec("SampleTenants", err)
 	_, _, err = ss.SetAPISample(ctx, key, 1, now)
 	rec("SetAPISample", err)
-	_, err = ss.Gauges(ctx, now)
+	_, err = ss.Gauges(ctx, now, time.Hour)
 	rec("Gauges", err)
 
 	_, err = is.PurgedTenants(ctx, []string{tenant})
@@ -94,6 +94,45 @@ func storeCalls(ctx context.Context, tenant string) map[string]error {
 	rec("SaveCounterState", is.SaveCounterState(ctx, key, domain.CounterState{RestoreCause: domain.RestoreLimitRaised}))
 	_, err = is.LogQuotaEvent(ctx, key, domain.QuotaEvent{Type: domain.EventQuotaWarning}, "00000000-0000-7000-8000-000000000003")
 	rec("LogQuotaEvent", err)
+	cs := postgres.CloseStore{}
+	pk := port.PeriodKey{TenantID: tenant, PeriodStart: key.PeriodStart}
+	st := port.Settlement{TenantID: tenant, PeriodStart: key.PeriodStart, Seq: 1, Kind: domain.SettlementPeriodClose,
+		RequestID: "00000000-0000-5000-8000-000000000009", Tokens: 1}
+	_, err = cs.MarkClosing(ctx, now, "00000000-0000-7000-8000-000000000004")
+	rec("MarkClosing", err)
+	_, err = cs.ClosingPeriods(ctx, now, port.PeriodKey{}, 1)
+	rec("ClosingPeriods", err)
+	rec("LockTenant", cs.LockTenant(ctx, tenant))
+	_, err = cs.Snapshot(ctx, pk)
+	rec("Snapshot", err)
+	rec("SaveTotals", cs.SaveTotals(ctx, domain.PeriodTotals{TenantID: tenant, Period: domain.MonthlyPeriodFor(now), Revision: 1, PlanCode: "pro"}))
+	rec("InsertSettlement", cs.InsertSettlement(ctx, st))
+	rec("ArmWindowReset", cs.ArmWindowReset(ctx, pk))
+	rec("SetFinalSample", cs.SetFinalSample(ctx, pk, 1, now))
+	_, err = cs.ActiveTenants(ctx, "", 1)
+	rec("ActiveTenants", err)
+	_, err = cs.RequestSyncAll(ctx, now)
+	rec("RequestSyncAll", err)
+	_, err = cs.RecloseCandidates(ctx, now, 1)
+	rec("RecloseCandidates", err)
+	_, err = cs.LateBeyondWindow(ctx, now, time.Hour)
+	rec("LateBeyondWindow", err)
+	_, err = cs.HasUnclosedEnded(ctx, tenant, now)
+	rec("HasUnclosedEnded", err)
+	rec("LateBeyondWindow", err)
+	_, err = cs.PendingSettlements(ctx, tenant, 1)
+	rec("PendingSettlements", err)
+	rec("RecordSettlement", cs.RecordSettlement(ctx, st, domain.DrawdownResult{DrawdownID: "d"}))
+	rec("FailSettlement", cs.FailSettlement(ctx, st, "x", true))
+	rec("DeferSyncRequest", ss.DeferSyncRequest(ctx, tenant, now))
+	ip := postgres.IngestProgressStore{}
+	rec("RecordProgress", ip.RecordProgress(ctx, "c", time.Second, now))
+	_, _, err = ip.IngestLag(ctx, now)
+	rec("IngestLag", err)
+	is2 := postgres.IdempotencyStore{}
+	_, _, _, _, err = is2.Lookup(ctx, "k")
+	rec("Lookup", err)
+	rec("Save", is2.Save(ctx, "k", []byte{1}, 200, []byte(`{}`)))
 	return errs
 }
 

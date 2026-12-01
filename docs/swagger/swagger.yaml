@@ -1,4 +1,20 @@
 basePath: /
+definitions:
+  service.SettleResult:
+    properties:
+      drawdown_id:
+        type: string
+      period_start:
+        type: string
+      request_id:
+        type: string
+      settled_this_period:
+        type: integer
+      tenant_id:
+        type: string
+      tokens_settled:
+        type: integer
+    type: object
 host: localhost:8080
 info:
   contact:
@@ -13,7 +29,28 @@ info:
     name: Proprietary
   title: Commercial Usage & Metering Service
   version: "1.0"
-paths: {}
+paths:
+  /api/v1/internal/tenants/{id}/usage/addon-settlements:
+    post:
+      parameters:
+      - description: Tenant id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: settle:<addon_id>:<expires_at>:<attempt_at>
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/service.SettleResult'
+      summary: Settle add-on consumption before a pack expires (UM-I2)
+      tags:
+      - internal
 tags:
 - description: 'Tenant admin usage view (UM-T1), through the ingress.'
   name: tenant

@@ -153,6 +153,7 @@ func run() error {
 		AckTimeout:     envx.Duration("RENDER_ACK_TIMEOUT", 30*time.Second),
 		ResyncInterval: envx.Duration("RESYNC_INTERVAL", 15*time.Minute),
 		ENTReadRPS:     envx.Int("RESYNC_RPS", 20),
+		OverdueAfter:   envx.Duration("PERIOD_OVERDUE_AFTER", 65*time.Minute),
 	})
 
 	var leading atomic.Bool

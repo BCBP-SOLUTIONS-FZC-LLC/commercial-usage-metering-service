@@ -1,4 +1,4 @@
-# Database schema (P1, P4)
+# Database schema (P1, P4, P5)
 
 Database `usage`. Design: LLD §4. Migrations: `internal/adapter/outbound/postgres/migrations/`, applied by `postgres.MigrateSchema` (the `cmd/migrate` Helm hook, `make migrate` locally) as **usage_migrate**, which owns every domain object.
 
@@ -11,6 +11,7 @@ Database `usage`. Design: LLD §4. Migrations: `internal/adapter/outbound/postgr
    - `000001_initial_schema`: enums, all §4.2 tables, RLS, grants, the `usage_events` partitions for the current month and the next three plus `usage_events_default`
    - `000002_platform_tables`: RLS on `pending_audit_entries` and the grants on the library tables
    - `000003_sync_requests` (P4): `tenant_metering.sync_requested_at`, the worker's ENT-I1 sync request (LLD rev 0.6 B-15)
+   - `000004_close_inputs` (P5): `tenant_metering.entitlements_read_at`, and `ingest_progress`, global: `usage_app` S, `usage_system` S I U (B-31, B-32)
 
 A migration on `origin/main` is never edited (the guard hook blocks it). Add `NNNNNN_<name>.{up,down}.sql`.
 
@@ -84,7 +85,7 @@ Not in the database: TM-1 (`entitlement_version` only increases: a lower version
 
 A `closing` period still counts: ingest marks a record late only when its period is `closed` (§8.1 step 3, §9.4), so records in flight during the close watermark reach `used_tenant`.
 
-**For P5:** the close job claims `closing` rows with `close_run_id IS NULL`, not only `open` rows past their end. Its per-tenant transaction must lock the counter row (`SELECT … FOR UPDATE`) and set `closed` in the same transaction, so no increment lands between reading the total and closing.
+The close job claims `closing` rows with `close_run_id IS NULL` as well as `open` rows past their end, and locks the counters `FOR UPDATE` in the close transaction (built in P5, see below).
 
 ## Limit path (P4)
 
@@ -94,6 +95,13 @@ A `closing` period still counts: ingest marks a record late only when its period
 - **`gateway_tokens`:** `acked_*` means the read-back equalled `desired_value`. `observed_value` and `mismatch_since` hold the last difference. The CHECKs of §4.2.7 keep it from ever being rendered.
 - **Restores** are logged in `quota_event_log` with `limit_value` = the restore limit, or 0 for unlimited. A restore's limit is always above `used ≥ 0`, so 0 is unambiguous (B-16).
 - **Purge** keeps a rendered target's rows that may have reached an enforcement point, until the worker has removed the tenant there (B-21).
+
+## Period close (P5)
+
+- **Close transaction:** one per tenant period, under `pg_advisory_xact_lock(hashtext('usage:' || tenant))`, with the period and its counters locked `FOR UPDATE`. It inserts `period_totals`, inserts a pending `addon_settlements` row, enqueues `UsagePeriodClosed` and sets `closed`, all together.
+- **`closed_at`** comes from the database clock (like `usage_events.ingested_at`).
+- **Re-close detection is exact:** a closed period is re-closed when used + late + corrections differs from its latest `tokens_total` (B-34).
+- **UM-I2** runs on the app pool with the tenant bound. It uses `usage_app` grants under RLS: S I U on `tenant_metering` (ENT-I1 refresh) and `usage_periods` (open period), S I U on `addon_settlements`, S I on `idempotency_records`, S on `ingest_progress`. The advisory lock needs no grant.
 
 ## Partitions
 

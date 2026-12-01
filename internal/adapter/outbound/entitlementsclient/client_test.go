@@ -295,9 +295,11 @@ func TestNew(t *testing.T) {
 	c, err := New(Config{})
 	require.NoError(t, err)
 	assert.Equal(t, DefaultBaseURL, c.base.String())
-	assert.Equal(t, DefaultTimeout, c.http.Timeout)
-	c, err = New(Config{BaseURL: "http://x:8080/", Timeout: 3 * time.Second})
+	assert.Equal(t, DefaultTimeout, c.timeout)
+	assert.Equal(t, DefaultDrawdownTimeout, c.ddTimeout, "ENT-I3 waits for Entitlements' recompute (B-41)")
+	c, err = New(Config{BaseURL: "http://x:8080/", Timeout: 3 * time.Second, DrawdownTimeout: 4 * time.Second})
 	require.NoError(t, err)
+	assert.Equal(t, 4*time.Second, c.ddTimeout)
 	assert.Equal(t, "http://x:8080", c.base.String())
 	for _, bad := range []string{"::", "no-scheme", "http://"} {
 		_, err := New(Config{BaseURL: bad})

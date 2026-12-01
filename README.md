@@ -4,7 +4,7 @@ Usage & Metering service for the Commercial domain. It counts each tenant's mete
 
 - **Design:** [`docs/lld/commercial-lld-usage-metering-service.md`](docs/lld/commercial-lld-usage-metering-service.md) (rev 0.5, approved), on Commercial HLD v0.73.
 - **Build plan:** [`docs/usage-metering-implementation-prompt.md`](docs/usage-metering-implementation-prompt.md), phases P0 to P8.
-- **Status:** P0–P4 built (scaffold, schema, domain and Entitlements client, ingest, limit path and lifecycle). See [CHANGELOG.md](CHANGELOG.md).
+- **Status:** P0–P5 built (scaffold, schema, domain and Entitlements client, ingest, limit path and lifecycle, period close, settlements and UM-I2). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 
@@ -12,7 +12,8 @@ Usage & Metering service for the Commercial domain. It counts each tenant's mete
 make setup       # .env from .env-example; git hooks
 make docker-up   # Postgres + PgBouncer + Valkey + floci
 make migrate     # apply the schema (usage_migrate)
-make run         # api on :8080, metrics on :9090
+make run         # api on :8080, metrics on :9090 (needs docker-up)
+make run-job JOB=period-close   # a CronJob
 make ci          # what CI runs
 ```
 
@@ -26,5 +27,7 @@ Private modules (`platform-*`) need `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC
 | `GET /readyz` | Readiness: the `usage_app` pool reaches Postgres |
 | `GET /metrics` (port 9090) | Prometheus |
 | `GET /swagger/index.html` | API docs (dev; token-guarded elsewhere) |
+| `GET /asyncapi` | Event contract |
+| `POST /api/v1/internal/tenants/:id/usage/addon-settlements` | UM-I2: settle add-on consumption before a pack expires (Entitlements' mTLS principal only, §8.7) |
 
-The usage API (UM-T1, UM-I1, UM-I2, UM-O1 to UM-O7, LLD §5) arrives in later phases.
+UM-T1, UM-I1 and UM-O1 to UM-O7 (LLD §5) arrive in P6.

@@ -29,3 +29,16 @@ var (
 // ErrInvalidTransition is returned for a period status change the state
 // machine does not allow (UP-3).
 var ErrInvalidTransition = errors.New("period: invalid status transition")
+
+// UM-I2 outcomes (LLD §5.4, §8.7).
+var (
+	// ErrTenantNotMetered: no tenant_metering row; Entitlements expires the
+	// pack (nothing to settle), 404 TENANT_NOT_METERED.
+	ErrTenantNotMetered = errors.New("usage: tenant not metered")
+	// ErrIngestBehind: ingest lag above SETTLEMENT_MAX_INGEST_LAG, 503
+	// INGEST_BEHIND; Entitlements keeps the pack and retries next run.
+	ErrIngestBehind = errors.New("usage: ingest behind")
+	// ErrSettlementDisabled: FEATURE_ADDON_DRAWDOWN is off; 503, so
+	// Entitlements keeps the pack instead of expiring it unsettled (B-33).
+	ErrSettlementDisabled = errors.New("usage: add-on drawdown disabled")
+)

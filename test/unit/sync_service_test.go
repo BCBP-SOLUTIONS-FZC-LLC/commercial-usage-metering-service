@@ -119,7 +119,7 @@ func (f *fakeSync) SampleTenants(context.Context, string, int) ([]port.SampleTen
 func (f *fakeSync) SetAPISample(_ context.Context, k port.CounterKey, n int64, _ time.Time) (port.CounterRow, bool, error) {
 	return port.CounterRow{Key: k, UsedTenant: n}, false, f.op("set_sample")
 }
-func (f *fakeSync) Gauges(context.Context, time.Time) (port.SyncGauges, error) {
+func (f *fakeSync) Gauges(context.Context, time.Time, time.Duration) (port.SyncGauges, error) {
 	return port.SyncGauges{}, f.op("gauges")
 }
 
@@ -377,17 +377,33 @@ func TestSyncService_CeilingsRestoresRemoval(t *testing.T) {
 	lower := held[3]
 	lower.Target.Observed = &domain.ObservedCeiling{Value: 500}
 	stale := held[3]
-	stale.Cause, stale.ConvertedAt = domain.RestoreWindowReset, &conv
+	stale.Cause, stale.ResetAt = domain.RestoreWindowReset, &conv
 	stale.Target.Observed = &domain.ObservedCeiling{Value: 1000}
 	before := conv.Add(-time.Minute)
 	stale.Target.ObservedAt = &before
 	apiStale := cand
-	apiStale.Cause, apiStale.ConvertedAt = domain.RestoreWindowReset, &conv
+	apiStale.Cause, apiStale.ResetAt = domain.RestoreWindowReset, &conv
 	apiStale.Target.AckedAt = &now
 	r.store.cands = []port.RestoreCandidate{lower, stale, apiStale}
 	n, err = r.svc().EmitRestores(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, n, "lower ceiling, stale read-back, API counter not sampled since: all held")
+	// A month rollover: an unchanged budget is not re-applied, so no ack after
+	// the reset is needed; a sample after it is.
+	month := apiStale
+	month.Target.AckedAt = &conv // acknowledged before the reset
+	month.CurrentSampledAt = &now
+	r.store.cands = []port.RestoreCandidate{month}
+	n, err = r.svc().EmitRestores(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "month rollover: the sample is the evidence")
+	conversion := month
+	conversion.Conversion = true
+	r.store.cands = []port.RestoreCandidate{conversion}
+	n, err = r.svc().EmitRestores(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, n, "a conversion also needs the ingress acknowledged after it")
+
 	fresh := stale
 	fresh.Target.ObservedAt = &now
 	apiFresh := apiStale

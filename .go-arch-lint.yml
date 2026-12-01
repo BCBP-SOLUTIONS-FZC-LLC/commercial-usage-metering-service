@@ -129,6 +129,7 @@ components:
       - cmd/migrate
       - cmd/ingest
       - cmd/worker
+      - cmd/jobs
 
 deps:
   # domain has no entry: it may import no component and no vendor, only the

@@ -134,7 +134,8 @@ func (SyncStore) SaveEffectiveLimits(ctx context.Context, e domain.EffectiveLimi
 		plan = &e.PlanCode
 	}
 	_, err = tx.Exec(ctx, `UPDATE tenant_metering SET entitlement_version = $2, plan_code = $3, is_trial = $4,
-			trial_profile = $5, model_tier = $6, effective_limits = $7::jsonb, addon_balance = $8
+			trial_profile = $5, model_tier = $6, effective_limits = $7::jsonb, addon_balance = $8,
+			entitlements_read_at = now()
 		WHERE tenant_id = $1 AND entitlement_version <= $2`,
 		e.TenantID, e.Version, plan, e.TrialProfile != nil, e.TrialProfile, tier, string(limits), e.AddonBalance)
 	return err
@@ -411,7 +412,8 @@ func (SyncStore) RestoreCandidates(ctx context.Context, now time.Time, limit int
 	}
 	rows, err := tx.Query(ctx, `SELECT c.tenant_id::text, c.period_start, c.resource::text, coalesce(c.restore_cause, ''),
 			c.restore_cause = 'window_reset' AND p.kind = 'monthly' AND t.converted_at IS NOT NULL AND p.period_end = t.converted_at,
-			t.state <> 'active' OR t.sync_requested_at IS NOT NULL, t.converted_at
+			t.state <> 'active' OR t.sync_requested_at IS NOT NULL,
+			CASE WHEN c.restore_cause = 'window_reset' THEN p.period_end END
 		FROM usage_counters c
 		JOIN usage_periods p ON p.tenant_id = c.tenant_id AND p.period_start = c.period_start
 		JOIN tenant_metering t ON t.tenant_id = c.tenant_id
@@ -424,7 +426,7 @@ func (SyncStore) RestoreCandidates(ctx context.Context, now time.Time, limit int
 	for rows.Next() {
 		var c port.RestoreCandidate
 		var resource, cause string
-		if err := rows.Scan(&c.Key.TenantID, &c.Key.PeriodStart, &resource, &cause, &c.Conversion, &c.TenantFrozen, &c.ConvertedAt); err != nil {
+		if err := rows.Scan(&c.Key.TenantID, &c.Key.PeriodStart, &resource, &cause, &c.Conversion, &c.TenantFrozen, &c.ResetAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -596,7 +598,7 @@ func (SyncStore) SetAPISample(ctx context.Context, key port.CounterKey, sample i
 }
 
 // Gauges reads the worker's gauge values (§11.2).
-func (SyncStore) Gauges(ctx context.Context, now time.Time) (port.SyncGauges, error) {
+func (SyncStore) Gauges(ctx context.Context, now time.Time, overdueAfter time.Duration) (port.SyncGauges, error) {
 	tx, err := txOf(ctx)
 	if err != nil {
 		return port.SyncGauges{}, err
@@ -674,6 +676,10 @@ func (SyncStore) Gauges(ctx context.Context, now time.Time) (port.SyncGauges, er
 	}
 	if oldest != nil {
 		g.OldestSyncRequest = now.Sub(*oldest)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM usage_periods
+		WHERE status <> 'closed' AND period_end <= $1`, now.Add(-overdueAfter)).Scan(&g.PeriodsOverdue); err != nil {
+		return g, err
 	}
 	return g, nil
 }

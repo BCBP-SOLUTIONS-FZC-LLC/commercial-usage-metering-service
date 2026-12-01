@@ -32,6 +32,7 @@ TEST_INTERNAL_PKGS := ./cmd/server/... \
                       ./cmd/migrate/... \
                       ./cmd/ingest/... \
                       ./cmd/worker/... \
+                      ./cmd/jobs/... \
                       ./internal/adapter/inbound/consumer/... \
                       ./internal/adapter/outbound/valkey/... \
                       ./internal/adapter/outbound/ratelimitconfig/... \
@@ -126,8 +127,9 @@ help:
 	@echo "  make run                 - run the server locally (go run)"
 	@echo "  make run-ingest          - run the ingest process locally (ports 8081/9091)"
 	@echo "  make run-worker          - run the worker locally (ports 8082/9092)"
+	@echo "  make run-job JOB=<name>  - run one CronJob (period-close, period-close-catchup, late-usage-reclose)"
 	@echo "  make migrate             - apply migrations to DATABASE_MIGRATE_URL"
-	@echo "  make build               - compile server, migrate, ingest and worker to bin/"
+	@echo "  make build               - compile server, migrate, ingest, worker and jobs to bin/"
 	@echo "  make cover               - coverage HTML report"
 	@echo "  make cover-func          - coverage summary by function"
 	@echo "  make ci                  - tidy + fmt-check + vet + lint + arch-lint + check-metrics + invariant-checks + test-ci + coverage-gate + build"
@@ -342,6 +344,11 @@ run:
 	@-lsof -ti :$${HTTP_PORT:-8080} | xargs kill -9 2>/dev/null; true
 	bash -c 'set -a && source .env && set +a && BUILD_VERSION=$(BUILD_VERSION) $(GO) run ./cmd/server'
 
+# run-job: one CronJob locally, e.g. `make run-job JOB=period-close`.
+.PHONY: run-job
+run-job:
+	bash -c 'set -a && source .env && set +a && $(GO) run ./cmd/jobs --job=$(JOB)'
+
 # run-worker: the worker beside `make run` (ports 8082/9092); one is active.
 .PHONY: run-worker
 run-worker:
@@ -370,6 +377,7 @@ build:
 	$(GO) build -ldflags "-s -w" -o bin/migrate ./cmd/migrate
 	$(GO) build -ldflags "-X main.buildVersion=$(BUILD_VERSION)" -o bin/ingest ./cmd/ingest
 	$(GO) build -ldflags "-X main.buildVersion=$(BUILD_VERSION)" -o bin/worker ./cmd/worker
+	$(GO) build -ldflags "-s -w" -o bin/jobs ./cmd/jobs
 	@echo "Verifying library packages compile..."
 	$(GO) build ./internal/...
 

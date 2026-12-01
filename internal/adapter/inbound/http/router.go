@@ -41,6 +41,9 @@ type RouterConfig struct {
 	Readiness map[string]Pinger
 	// Liveness checks (process-level only).
 	Liveness map[string]Pinger
+
+	// Settlement enables UM-I2 (api process only).
+	Settlement *SettlementConfig
 }
 
 // Router wraps a gin.Engine.
@@ -68,6 +71,10 @@ func NewRouter(cfg RouterConfig) *Router {
 	engine.GET("/asyncapi", func(c *gin.Context) {
 		c.Data(http.StatusOK, "application/yaml; charset=utf-8", apispec.AsyncAPISpec)
 	})
+
+	if cfg.Settlement != nil {
+		engine.POST("/api/v1/internal/tenants/:id/usage/addon-settlements", settlementHandler(*cfg.Settlement))
+	}
 
 	if cfg.Docs.Enabled {
 		registerDocsRoutes(engine, cfg.Docs)

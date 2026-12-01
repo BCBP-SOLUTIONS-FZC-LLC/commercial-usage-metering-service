@@ -19,7 +19,65 @@ const docTemplate = `{
     },
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
-    "paths": {},
+    "paths": {
+        "/api/v1/internal/tenants/{id}/usage/addon-settlements": {
+            "post": {
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Settle add-on consumption before a pack expires (UM-I2)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "settle:\u003caddon_id\u003e:\u003cexpires_at\u003e:\u003cattempt_at\u003e",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.SettleResult"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "definitions": {
+        "service.SettleResult": {
+            "type": "object",
+            "properties": {
+                "drawdown_id": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "type": "string"
+                },
+                "settled_this_period": {
+                    "type": "integer"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "tokens_settled": {
+                    "type": "integer"
+                }
+            }
+        }
+    },
     "securityDefinitions": {
         "TenantID": {
             "description": "Tenant UUID injected by the gateway. Sets the RLS scope.",
