@@ -22,6 +22,8 @@ Guidance for Claude Code in the **Usage & Metering service** (`commercial-usage-
 
 Update this table and the CHANGELOG in each phase's PR.
 
+**After P8 — production-readiness review (LLD B-77, PR #14, branch `fix/production-readiness`).** Ingest locks the period `FOR SHARE` against an in-flight close; poison-message isolation in the feed; the `past_time_clamp` reject (`LATE_RECORD_REVISION_WINDOW` + 1 day); leader-check timeout and `worker_leader` gauge; migration `000006` and `render_applies` pruning (`RENDER_APPLIES_RETENTION_DAYS`); release deploys only stable tags, by digest, with a health gate and rollback; four new alerts. Before go-live: set `USAGE_METERING_OPERATOR_JWT_ISSUER` and `_JWKS_URI`, add reviewers to the `production` environment, and run the release workflow once. Details: CHANGELOG and `docs/lld/rev-0.6-pending.md` (B-77).
+
 ## What the service is (LLD §2)
 
 It **counts** usage (LLM tokens from the AI team's feed, API requests sampled from the ingress counters), **raises** quota events (`TenantQuotaWarning`, `TenantQuotaExceeded`, `TenantQuotaRestored`), **propagates** Entitlements' limits to the ingress and the Gateway allow-list, **reads back** the token ceiling Entitlements publishes in Valkey (ENT-D13), **closes** monthly periods and reports add-on consumption to Entitlements (ENT-I3), and settles before a pack expires (UM-I2).

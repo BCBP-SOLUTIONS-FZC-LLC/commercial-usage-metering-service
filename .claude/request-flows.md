@@ -11,6 +11,8 @@ Condensed from LLD §8 and §9; the diagrams are in [`../ARCHITECTURE.md`](../AR
 5. All accepted items are acknowledged after commit; a failure retries them (a deadlock or serialization failure re-runs the batch up to 3 times first); a non-UUID id is dead-lettered and the rest counted.
 6. Rules: a duplicate adds nothing (USG-INV-3); `payer = platform` goes to `used_platform` only (USG-INV-4); a record whose period is `closed` is stored `late` and picked up by `late-usage-reclose`; an `offboarded` tenant's record is stored but raises no event; a purged tenant's record is dropped and counted.
 
+**Ingest and close (USG-INV-3, USG-INV-5).** `PeriodFor` reads the period row `FOR SHARE` (5 s `lock_timeout`), so ingest waits for a close in flight and then sees `closed` (the record is stored late). Batch retries on deadlock, serialization failure and lock timeout use jittered backoff. A failed multi-message batch is applied message by message so one poison message is the only one retried. Records older than the period end plus `LATE_RECORD_REVISION_WINDOW` plus one day are rejected (`past_time_clamp`).
+
 ## 8.2 API request sampling
 
 The worker reads `quota:usage:{tenant}:api_request_budget_monthly:{YYYY-MM}` for active tenants with a finite budget every `API_COUNT_SAMPLE_INTERVAL`; `used = max(previous, sample)` (a smaller sample is a reset or a lost key: logged, never applied downward). The close job takes a final sample of the previous month at 00:00:05 UTC.

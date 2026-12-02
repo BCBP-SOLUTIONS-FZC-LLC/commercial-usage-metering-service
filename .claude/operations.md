@@ -51,6 +51,7 @@ All created with `gincommon.New*Vec` (Tier 3 `commercial_usage_metering_*`; `dom
 | Ceiling and sampling | `ceiling_mismatch{kind}`, `ceiling_missing_max_age_seconds`, `ceiling_reads_total{result}`, `api_sample_failures_total` |
 | Entitlements | `entitlements_requests_total{contract,result}` |
 | Close and settlement | `periods_overdue`, `period_close_duration_seconds`, `addon_settlements_total{kind,result}`, `addon_tokens_reported_total{kind}`, `addon_settlements_failed`, `addon_settlement_pending_max_age_seconds` |
+| Worker | `worker_leader` (1 on the active worker, 0 elsewhere) |
 | Reconciliation, partitions | `reconciliation_delta_tokens{provider}`, `reconciliation_over_threshold_findings{provider}`, `partition_default_rows` |
 
 Tier 1 `platform_*` come from the libraries (HTTP, `platform_db_*`, messages, outbox, queue and DLQ depth, audit). Checks: `check-metric-naming.sh`, `scripts/check-metrics.sh`, `TestScrapeComplies` (a live scrape through `obsregistry.Validate`), `metricslint refs -deny-deprecated` over `deploy/` and the runbooks.
@@ -70,6 +71,8 @@ Tier 1 `platform_*` come from the libraries (HTTP, `platform_db_*`, messages, ou
 | `UsageMeteringReconciliationDelta` | an `over_threshold` finding | SEV-3 | `reconciliation-delta.md` |
 | `UsageMeteringPartitionMissing` | rows in `usage_events_default` | SEV-3 | `partition-missing.md` |
 | `UsageMeteringDLQNotEmpty` | a DLQ depth > 0 | SEV-3 | `feed-silent-or-ingest-lag.md` |
+| `UsageMeteringCronJobFailed`, `…CronJobStale` | a CronJob run failed; no success within its expected interval (does not fire for a job that never succeeded) | SEV-3 | `jobs-and-workers.md` |
+| `UsageMeteringReplicasUnavailable`, `UsageMeteringWorkerNoLeader` | a workload below its available replicas; no pod reports `worker_leader = 1` | SEV-2 | `jobs-and-workers.md` |
 | `UsageMeteringOutboxBacklog` | outbox pending > 1,000 for 10 min | SEV-3 | `docs/runbooks/README.md` ("Short ones") |
 | `CommercialPurchaseNotActive` (composed with Billing) | purchase confirmed → limit acknowledged > 60 s | SEV-2 | `purchase-not-active.md` |
 
