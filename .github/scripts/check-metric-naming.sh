@@ -1,50 +1,50 @@
 #!/usr/bin/env bash
-# Validates that all Prometheus metric names registered by this service follow
-# the Enterprise Platform Observability Standard naming hierarchy:
+# Validates the metric names this service registers against the Enterprise
+# Platform Observability Standard (Tier 3 naming):
 #   commercial_usage_metering_*   own service metrics
-#   platform_*                  shared platform metrics (via platform-gincommon)
-# No other prefix is permitted. Metric names are extracted from the Go source
-# (prometheus.NewCounter*, NewGauge*, NewHistogram*, NewSummary* calls).
+#   platform_*                    shared platform metrics (emitted by the platform libraries)
+# Names are the first argument of gincommon.NewCounter/NewCounterVec/NewGauge/
+# NewGaugeVec/NewHistogramVec calls (the only way a metric is created here).
+# Counters must end in _total, histograms in _seconds. gincommon's constructors
+# enforce the same at startup, and TestScrapeComplies checks the live scrape
+# against the platform registry; this is the cheap source-level gate.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
 fail=0
+dir=internal/adapter/outbound/metrics
 
-# Extract metric name strings from prometheus constructor calls.
-# Not test files, and not a field ending in Name (ServiceName: …).
-names=$(grep -rEoh '(^|[^A-Za-z_])Name:[[:space:]]*"[^"]+"' --include='*.go' --exclude='*_test.go' internal/adapter/outbound/metrics/ 2>/dev/null \
-        | grep -oE '"[^"]+"' | tr -d '"' | sort -u || true)
+extract() { # kind regex -> names
+  find "$dir" -name '*.go' ! -name '*_test.go' -print0 \
+    | xargs -0 perl -0ne 'while (/gincommon\.'"$1"'\(\s*nil,\s*"([^"]+)"/g) { print "$1\n" }' | sort -u
+}
+counters=$(extract 'NewCounter(?:Vec)?' || true)
+gauges=$(extract 'NewGauge(?:Vec)?' || true)
+histograms=$(extract 'NewHistogramVec' || true)
+names=$(printf '%s\n%s\n%s\n' "$counters" "$gauges" "$histograms" | sed '/^$/d' | sort -u)
 
 if [ -z "$names" ]; then
-  echo "  ✔  no metrics registered — nothing to check"
-  exit 0
+  echo "::error::no metrics found in $dir: the extractor no longer matches the constructors"
+  exit 1
 fi
 
 while IFS= read -r name; do
   case "$name" in
-    commercial_usage_metering_*|platform_*)
-      ;;
-    *)
-      echo "::error file=internal/adapter/outbound/metrics/::Metric name '$name' does not match the allowed prefixes (commercial_usage_metering_* or platform_*). Update the metric name to conform to the Platform Observability Standard."
-      fail=1
-      ;;
+    commercial_usage_metering_*|platform_*) ;;
+    *) echo "::error file=$dir::Metric '$name' does not match the allowed prefixes (commercial_usage_metering_* or platform_*)."; fail=1 ;;
   esac
 done <<< "$names"
 
-# Suffix rules: counters must end in _total; durations in _seconds.
-while IFS= read -r name; do
-  # Detect counter descriptors.
-  if grep -rqE "NewCounterVec[[:space:]]*\([[:space:]]*prometheus\.CounterOpts\{[^}]*Name:[[:space:]]*\"${name}\"" \
-       --include='*.go' internal/adapter/outbound/metrics/ 2>/dev/null; then
-    if [[ "$name" != *_total ]]; then
-      echo "::error file=internal/adapter/outbound/metrics/::Counter metric '$name' must end in _total (Observability Standard)."
-      fail=1
-    fi
-  fi
-done <<< "$names"
+for n in $counters; do
+  [[ "$n" == *_total ]] || { echo "::error file=$dir::Counter '$n' must end in _total."; fail=1; }
+done
+for n in $gauges; do
+  [[ "$n" != *_total ]] || { echo "::error file=$dir::Gauge '$n' must not end in _total."; fail=1; }
+done
+for n in $histograms; do
+  [[ "$n" == *_seconds ]] || { echo "::error file=$dir::Histogram '$n' must end in _seconds."; fail=1; }
+done
 
-if [ "$fail" -ne 0 ]; then
-  exit 1
-fi
-echo "  ✔  metric naming check passed"
+[ "$fail" -eq 0 ] || exit 1
+echo "  ✔  metric naming check passed ($(echo "$names" | wc -l | tr -d ' ') metrics)"

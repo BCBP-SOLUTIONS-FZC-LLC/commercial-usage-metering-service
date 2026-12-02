@@ -7,11 +7,15 @@
 // gincommon.MetricsRegisterer(), established by
 // gincommon.ObservabilityMiddlewares before Register.
 //
+// The labels `outcome` and `route` are in the platform's central vocabulary
+// (outcome: success|failure|error; route: a Gin route template), so this
+// service's finer-grained values use `result` and `contract` instead.
+//
 // Label vocabulary (bounded; no tenant_id, request_id or other
 // high-cardinality identifier):
 //
-//	route         : "ent_i1" | "ent_i3"
-//	outcome       : "ok" | "not_found" | "client_error" | "unavailable" | "timeout" | "invalid"
+//	contract      : "ent_i1" | "ent_i3"
+//	result        : "ok" | "not_found" | "client_error" | "unavailable" | "timeout" | "invalid"
 //	source        : "gateway" | "api_sample"
 //	payer         : "tenant" | "platform"
 //	reason        : ingest reject reasons (domain.RejectReason) and "purged_tenant"
@@ -21,7 +25,7 @@
 //	type, resource: quota event type; "llm_tokens" | "api_requests"
 //	target        : "gateway_tokens" | "gateway_model_tier" | "ingress_api"
 //	kind          : "lower" | "higher" | "missing" (ceiling mismatch, §8.4.1)
-//	outcome       : also "acknowledged" | "failed" | "timeout" (render applies)
+//	result        : also "acknowledged" | "failed" | "timeout" (render applies)
 //	                and "ok" | "error" | "invalid" (ceiling reads)
 //
 // Metrics are added phase by phase, with their alerts (§11.3).
@@ -49,7 +53,7 @@ var (
 	TokensIngestedTotal     *gincommon.CounterVec
 	QuotaEventsTotal        *gincommon.CounterVec
 
-	// EntitlementsRequestsTotal counts ENT-I1 / ENT-I3 calls by outcome
+	// EntitlementsRequestsTotal counts ENT-I1 / ENT-I3 calls by result
 	// (§11.2). client_error raises UsageMeteringEntitlementsClientError (§11.3).
 	EntitlementsRequestsTotal *gincommon.CounterVec
 
@@ -91,8 +95,8 @@ func Register() {
 	once.Do(func() {
 		EntitlementsRequestsTotal = must(gincommon.NewCounterVec(nil,
 			"commercial_usage_metering_entitlements_requests_total",
-			"Calls to Entitlements ENT-I1 and ENT-I3, by route and outcome.",
-			"route", "outcome"))
+			"Calls to Entitlements ENT-I1 and ENT-I3, by contract and result.",
+			"contract", "result"))
 		IngestRecordsTotal = must(gincommon.NewCounterVec(nil,
 			"commercial_usage_metering_ingest_records_total",
 			"Usage records counted (inserted, not duplicates), by source and payer.",
@@ -133,8 +137,8 @@ func Register() {
 			"target"))
 		RenderAppliesTotal = must(gincommon.NewCounterVec(nil,
 			"commercial_usage_metering_render_applies_total",
-			"Configuration applies, by target and outcome.",
-			"target", "outcome"))
+			"Configuration applies, by target and result.",
+			"target", "result"))
 		CeilingMismatch = must(gincommon.NewGaugeVec(nil,
 			"commercial_usage_metering_ceiling_mismatch",
 			"Tenants whose token ceiling read back differs from V + Sc, by kind.",
@@ -144,8 +148,8 @@ func Register() {
 			"Age of the oldest missing token ceiling."))
 		CeilingReadsTotal = must(gincommon.NewCounterVec(nil,
 			"commercial_usage_metering_ceiling_reads_total",
-			"Token-ceiling read-backs from the rate-limit Valkey, by outcome.",
-			"outcome"))
+			"Token-ceiling read-backs from the rate-limit Valkey, by result.",
+			"result"))
 		RestoresHeld = must(gincommon.NewGaugeVec(nil,
 			"commercial_usage_metering_restores_held",
 			"Counters waiting for TenantQuotaRestored, by resource.",
@@ -163,8 +167,8 @@ func Register() {
 		PeriodCloseDurationSeconds = closeDur.WithLabelValues()
 		AddonSettlementsTotal = must(gincommon.NewCounterVec(nil,
 			"commercial_usage_metering_addon_settlements_total",
-			"ENT-I3 settlement attempts, by kind and outcome (recorded, failed, retry).",
-			"kind", "outcome"))
+			"ENT-I3 settlement attempts, by kind and result (recorded, failed, retry).",
+			"kind", "result"))
 		AddonTokensReportedTotal = must(gincommon.NewCounterVec(nil,
 			"commercial_usage_metering_addon_tokens_reported_total",
 			"Add-on tokens recorded by Entitlements through ENT-I3, by kind.",
