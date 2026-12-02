@@ -78,7 +78,7 @@ Every mutation needs a non-empty `reason` (`400 REASON_REQUIRED`; over 1000 char
 |---|---|
 | `GET /livez` | Process liveness |
 | `GET /readyz` | Readiness: the pool reaches Postgres (ingest also probes `gateway-usage-q`); a failing check is a `503` problem that names the check, never its error |
-| `GET /metrics` (port 9090) | Prometheus, a dedicated listener |
+| `GET /metrics` (port 9090) | Prometheus (admitted from the `observability` namespace), a dedicated listener |
 | `GET /swagger/index.html` | API docs (on in dev; `DOCS_AUTH_TOKEN` guards it elsewhere; a missing token is a `401` problem) |
 | `GET /asyncapi` | The event contract (`api/asyncapi.yaml`) |
 
@@ -202,7 +202,7 @@ Billing consumes `UsagePeriodClosed` (revisioned: a late record or a correction 
 
 ### 4. Audit Log — `usage-audit-q`
 
-The AL-5 entries (`commercial.cross_tenant_job.ran`, `commercial.usage.corrected`) go through platform-audit's outbox; the api's drainer delivers them. **Do not enable period closes in a shared environment** until Audit Log confirms the `usage-audit-q` filter for `UsagePeriodClosed` is set there.
+The AL-5 entries (`commercial.cross_tenant_job.ran`, `commercial.usage.corrected`) go through platform-audit's outbox; the api's drainer delivers them, and the api logs platform-audit's admission probe once at start (a refusal is never fatal; entries wait). **Do not enable period closes in a shared environment** until Audit Log confirms the `usage-audit-q` filter for `UsagePeriodClosed` is set there.
 
 ### 5. Platform edge — gateway, ingress and Valkey
 

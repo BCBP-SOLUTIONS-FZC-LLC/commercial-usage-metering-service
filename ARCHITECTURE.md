@@ -144,7 +144,7 @@ graph LR
 | HTTP error bodies | platform-gincommon (RFC 9457) | `AbortWithProblem`; types in `http/problems.go`; catalog `docs/errors.md` |
 | Database | platform-pgcommon v2.1.0 | pools, `ConfigFromEnv[With]`, `WithTx`, `pgcommon.Tx/Rows/ErrNoRows`, `IsUnavailable`, `MigrationDSNFromEnvStrict` |
 | Events, outbox, inbox, queues, Glue | platform-events v2.4.0 | `outbox`, `inbox.Store` (`Process`, `ProcessBatch`), `NewSQSConsumer`, `NewSQSBatchConsumer`, DLQ publisher, `QueueInspector`, `GlueCodec` |
-| Audit entries (AL-5) | platform-audit v0.1.2 | `postgres.AuditEnqueuer`, drained by the api |
+| Audit entries (AL-5) | platform-audit v0.1.2 | `postgres.AuditEnqueuer`, drained by the api; the api logs the admission `Probe` once at start (never fatal) |
 
 `forbidigo` rules reject `slog`, the standard `log` printers, direct `prometheus` registration, the OpenTelemetry tracer API, pgx and pgconn imports in production code, and raw pool acquisition.
 
@@ -394,7 +394,7 @@ Entitlements' hourly `addon-expiry` job calls `POST …/addon-settlements` with 
 
 ### Corrections (UM-O4) and re-close
 
-An operator correction (`reason`, `Idempotency-Key`) appends a `usage_corrections` row; on a closed period the whole re-close (new `period_totals` revision, an additional settlement for a positive delta, a new `UsagePeriodClosed`) runs in one transaction under the tenant lock, and its AL-5 entry (`commercial.usage.corrected`, actor the operator) is in the same transaction.
+An operator correction (`reason` of at most 1000 characters, no NUL, so its AL-5 entry fits Audit Log's 8 KiB metadata cap and is never dropped client-side; `Idempotency-Key`) appends a `usage_corrections` row; on a closed period the whole re-close (new `period_totals` revision, an additional settlement for a positive delta, a new `UsagePeriodClosed`) runs in one transaction under the tenant lock, and its AL-5 entry (`commercial.usage.corrected`, actor the operator) is in the same transaction.
 
 ---
 
@@ -618,9 +618,9 @@ Full list: LLD §3.4.
 | `ExternalSecret` | one key set per process; no process reads another's credentials |
 | `NetworkPolicy`, `AuthorizationPolicy`, `PeerAuthentication` | the §10.2 access matrix, pinned by `test/helm/access_matrix_test.go`; STRICT mTLS |
 | `HTTPRoute`, `SecurityPolicy` | UM-T1 and operator routes on the gateway |
-| `ServiceMonitor`, `PrometheusRule` | scrape and the §11.3 alerts |
+| `ServiceMonitor`, `PrometheusRule` | scrape (port 9090, admitted from `networkPolicy.scrapeNamespace`, `observability`) and the §11.3 alerts |
 
-Staging and prod renders refuse to render without the release pipeline's IRSA role and Postgres CIDRs (`test/helm/testdata/values-pipeline.yaml`).
+Staging and prod renders refuse to render without the release pipeline's IRSA role and Postgres CIDRs (`test/helm/testdata/values-pipeline.yaml`), and refuse the dev-only `ENTITLEMENTS_SERVICE_TOKEN` in any `optionalSecretKeys` or `externalSecret.optionalKeys` (Entitlements admits this service by its mesh principal). Both overlays set `cronjobs.holdPeriodClose: true`: `period-close`, `period-close-catchup` and `late-usage-reclose` (the jobs that publish `UsagePeriodClosed`) are suspended until Audit Log confirms the `usage-audit-q` filter (D-33); set it `false` then.
 
 ### Migration and go-live safety
 
