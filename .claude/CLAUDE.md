@@ -39,6 +39,7 @@ make run-ingest     # ingest (needs docker-up: floci gateway-usage-q)
 make run-worker     # worker (leader-elected; FEATURE_LIMIT_RENDER off by default)
 make run-job JOB=period-close  # a CronJob: period-close | period-close-catchup | late-usage-reclose | trial-usage-report | partition-maintenance | outbox-prune | processed-events-prune
 make ci             # tidy, fmt-check, vet, lint, arch-lint, check-metrics, invariant-checks, test-ci, coverage-gate (95 %), build
+make metrics-lint   # naming, registry, `metricslint refs` over deploy/ and runbooks, inventory is current
 make test-unit      # no Docker
 make test-postgres  # schema, RLS, grants, invariants (testcontainers)
 make test-integration  # cross-service; the Entitlements contract test skips unless configured
@@ -57,7 +58,13 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 
 ## Rules that matter most
 
+- **Platform libraries only (LLD rev 0.6 B-76).** Logs, metrics and traces go through platform-gincommon (its logger, `gincommon.New*Vec`, `NewTracer`/`NewSpanTracer`); the database through platform-pgcommon (pools, `ConfigFromEnv[With]`, `Tx`/`Rows`/`ErrNoRows` aliases, `IsUnavailable`, `MigrationDSNFromEnvStrict`); events, outbox, inbox dedup, DLQ, queue stats and Glue framing through platform-events (v2.4.0); error bodies through gincommon's RFC 9457 problems. `forbidigo`, arch-lint and the guard scripts enforce it: no `slog`/`log`, no `prometheus` registration, no pgx or pgconn imports in production code, only `cmd/server/main.go` imports the SQS SDK. The one direct `client_golang` use is the Pushgateway push.
+- **Usage feed (B-73):** `inbound/feed` is the platform-events batch handler for `gateway-usage-q`. The body is an envelope with a UUID `id` (else dead-lettered); a receive's ids are claimed with `port.BatchInbox` and its records counted in the same transaction; `(month, call_id)` (UE-1) still dedupes a republish. Lag and the drained signal come from the poll observer, never from idleness.
+- **Errors (B-74):** handlers call `gincommon.AbortWithProblem`; no handler writes an error body. Problem types live in `internal/adapter/inbound/http/problems.go`, the catalog is `docs/errors.md`. Validation uses `invalid(c, field(...))` and `bindBody`, not a service type.
+- **Metrics (B-75):** Tier 3 names `commercial_usage_metering_*`; `outcome` and `route` are reserved by the central label vocabulary, so use `result` and `contract`. `TestScrapeComplies` validates a live scrape; a new metric means `make metrics-registry`.
+
 - **Pools:** tenant-scoped work runs on the app pool (`usage_app`, RLS, GUC bound transaction-locally by pgcommon (`set_config(…, true)`)). Ingest, the worker, the jobs, the api's outbox runner, consumers and audit drainer, and non-tenant operator routes (UM-O2, UM-O3, UM-O6, UM-O7) use the sysPool (`usage_system`, BYPASSRLS). The nil UUID is never bound as a tenant (LLD §4.3).
+- **Migration DSN:** `MIGRATION_DATABASE_URL` (the platform name, B-72), required; never the app DSN.
 - **ENT-I3:** deterministic `request_id` (UUID v5 over tenant, period, kind, seq). A `pending` row is written before the call, and the call always sends the id stored on that row. Retry `409`, `5xx` and timeouts with the **same** id. `400`, `401`, `403`, `404`, `405` set `failed`. Any other 4xx is alerted (`client_error`) but retried (LLD §18.1.2).
 - **ENT-I1:** only `404` with `errorCode: "NOT_FOUND"` is an unknown tenant. `ROUTE_NOT_FOUND`, `405` and other `4xx` are client defects (LLD §8.4 step 2).
 - **Conversion:** `converted_at` is the `TenantConverted` envelope `time`, the moment Entitlements resets at (LLD §8.8). `FEATURE_CONVERSION_RESET=true`.
@@ -92,4 +99,4 @@ Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <s
 - **`docs-consistency-reviewer`**: docs against code and each other.
 - **`contract-checker`**: this service's contracts against Entitlements, IAM, the AI team, Platform edge, Billing and Audit Log.
 
-Reference files: [`docs/runbooks/`](../docs/runbooks/README.md) (P8: one per alert, escalation), [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions; P4: limit path; P5: period close; P6: tenant and operator routes, AL-5; P7: reconciliation, trial report, partitions, pruning). More (key files, API and events, flows, operations) are added as the phases that need them land.
+Reference files: [`docs/errors.md`](../docs/errors.md) (the error catalog), [`ARCHITECTURE.md`](../ARCHITECTURE.md), [`docs/runbooks/`](../docs/runbooks/README.md) (P8: one per alert, escalation), [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions; P4: limit path; P5: period close; P6: tenant and operator routes, AL-5; P7: reconciliation, trial report, partitions, pruning). More (key files, API and events, flows, operations) are added as the phases that need them land.

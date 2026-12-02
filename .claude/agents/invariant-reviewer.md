@@ -44,7 +44,8 @@ Ground truth, read the relevant parts before judging:
 
 13. **Migrations (§4.4).** A migration on main is never edited; add a new one. Each new tenant-scoped table has ENABLE and FORCE RLS, the `tenant_isolation` policy, `REVOKE ALL FROM PUBLIC` and grants to `usage_app` / `usage_system` for exactly the DML the code uses.
 
-14. **Transactional outbox and inbox (§7.4).** Every produced event is enqueued through `eventbus.Publisher` inside the business transaction. Every consumed event is claimed through the inbox before its effects, in the same transaction.
+14. **Transactional outbox and inbox (§7.4).** Every produced event is enqueued through `eventbus.Publisher` inside the business transaction. Every consumed event is claimed through the inbox (`port.Inbox`, or `port.BatchInbox` for the usage feed's receive) before its effects, in the same transaction. Events, outbox, inbox and queue access go through platform-events only: no SQS/SNS SDK outside `cmd/server/main.go`, no hand-written receive loop.
+15a. **Platform libraries only.** No `slog`, `log`, direct `prometheus` registration, OpenTelemetry tracer API, pgx or pgconn import in production code; error bodies only through `gincommon.AbortWithProblem` (no `c.JSON` with a 4xx/5xx status); metric labels never `outcome` or `route`.
 
 15. **Authorization (§5.2, §10.4).** Internal routes check the mTLS principal from the last `X-Forwarded-Client-Cert` element; UM-I2 admits only `SETTLEMENT_CALLER_PRINCIPAL`. Operator handlers re-check `platform_operator` (membership in the comma-joined `x-tenant-roles`) before any database access, and mutations (UM-O2, UM-O4, UM-O5) require a non-empty `reason`. Mutating internal and operator routes require `Idempotency-Key` (24-hour replay).
 
