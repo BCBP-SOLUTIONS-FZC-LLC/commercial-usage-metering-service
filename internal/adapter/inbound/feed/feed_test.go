@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -247,4 +249,41 @@ func TestPollObserver(t *testing.T) {
 
 func TestNewHandler_DefaultsClock(t *testing.T) {
 	assert.NotNil(t, NewHandler(Config{}, &fakeInbox{}, &fakeIngest{}, &fakeObs{}, nopLog{}).cfg.Now)
+}
+
+// The AI team's forwarder message (captured from their raw-delivery queue,
+// 2 Dec 2026, docs/contract-findings/…-reply-to-commercial-usage-feed-envelope):
+// parsed as platform-events parses a received body, decoded, and validated.
+// It carries a top-level correlation_id and two data fields the decoder does
+// not read (usage_reported); neither may reject the message.
+func TestForwarderMessage_IsAccepted(t *testing.T) {
+	body, err := os.ReadFile("testdata/forwarder_message.json")
+	require.NoError(t, err)
+	var env events.Envelope[json.RawMessage]
+	require.NoError(t, json.Unmarshal(body, &env))
+	assert.Equal(t, "ModelCallCompleted", env.Type)
+	assert.Equal(t, "corr-77", env.CorrelationID)
+
+	raws, err := DecodeEnvelope(env)
+	require.NoError(t, err)
+	require.Len(t, raws, 1)
+	policy := domain.IngestPolicy{MaxFutureSkew: 5 * time.Minute}
+	rec, err := policy.Validate(raws[0], time.Date(2026, 12, 2, 15, 12, 0, 0, time.UTC))
+	require.NoError(t, err)
+	assert.Equal(t, "model-X-1.2:Q", rec.Backend)
+	assert.Equal(t, int64(3), rec.TokensIn)
+	assert.Equal(t, int64(5), rec.TokensOut)
+
+	// The envelope id is a UUID, as the inbox needs.
+	_, err = uuid.Parse(env.ID)
+	assert.NoError(t, err)
+	// The whole batch path accepts it.
+	ing := &fakeIngest{}
+	h := NewHandler(Config{Policy: policy, Now: func() time.Time { return time.Date(2026, 12, 2, 15, 12, 0, 0, time.UTC) }},
+		&fakeInbox{}, ing, &fakeObs{}, nopLog{})
+	rs, err := h.HandleBatch(context.Background(),
+		[]events.BatchItem{{Envelope: env, Source: events.SourceMessage{MessageID: "m"}}})
+	require.NoError(t, err)
+	assert.Equal(t, events.BatchOutcomeAck, rs[0].Outcome)
+	require.Len(t, ing.got, 1)
 }

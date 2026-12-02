@@ -1,0 +1,23 @@
+{
+ "id": "01a2374f-24ab-7cbd-abc7-ab0582883cfa",
+ "type": "ModelCallCompleted",
+ "source": "llm-usage-feed",
+ "tenant_id": "bb78def3-b92a-46fc-ae8e-ce07ad1cb17d",
+ "correlation_id": "corr-77",
+ "time": "2026-12-02T15:11:03.339848Z",
+ "data": {
+  "call_id": "9c51f0f7-a034-4429-8899-489e65c0dac1",
+  "tenant_id": "bb78def3-b92a-46fc-ae8e-ce07ad1cb17d",
+  "payer": "tenant",
+  "task_class": "draft",
+  "capability": "draft-cap",
+  "correlation_id": "corr-77",
+  "model_profile": "draft",
+  "backend": "model-X-1.2:Q",
+  "tokens_in": 3,
+  "tokens_out": 5,
+  "timestamp": "2026-12-01T15:10:49.978Z",
+  "residency": "eu",
+  "usage_reported": true
+ }
+}
