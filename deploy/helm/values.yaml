@@ -50,13 +50,14 @@ secretKeys:
     - GATEWAY_USAGE_QUEUE_URL      # the close's watermark (§8.6)
   migrate:
     - MIGRATION_DATABASE_URL
-# Interim x-service-token for Entitlements (dev only, D-4); absent elsewhere.
-# Only the processes that call Entitlements reference it.
+# Optional Secret keys per process. Empty here: the interim x-service-token for
+# Entitlements (D-4) is dev only and values-dev.yaml adds it for the api, worker
+# and jobs. Staging and prod never reference it (mTLS identity, ENT-I1/ENT-I3).
 optionalSecretKeys:
-  api: [ENTITLEMENTS_SERVICE_TOKEN]
+  api: []
   ingest: []
-  worker: [ENTITLEMENTS_SERVICE_TOKEN]
-  jobs: [ENTITLEMENTS_SERVICE_TOKEN]
+  worker: []
+  jobs: []
 
 mesh:
   # Every pod runs with an Istio sidecar outside dev (UM-OQ-3, LLD §10.1).

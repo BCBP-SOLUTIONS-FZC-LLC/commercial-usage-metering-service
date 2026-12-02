@@ -152,6 +152,11 @@ deploy pipeline supplies the account values.
 {{- if has "ENTITLEMENTS_SERVICE_TOKEN" (.Values.externalSecret.optionalKeys | default list) }}
 {{- fail (printf "APP_ENV=%s: ENTITLEMENTS_SERVICE_TOKEN in externalSecret.optionalKeys is the dev-only interim token (D-4); outside dev Entitlements admits this service by its mTLS principal" $env) }}
 {{- end }}
+{{- range $proc, $keys := (.Values.optionalSecretKeys | default dict) }}
+{{- if has "ENTITLEMENTS_SERVICE_TOKEN" ($keys | default list) }}
+{{- fail (printf "APP_ENV=%s: optionalSecretKeys.%s references ENTITLEMENTS_SERVICE_TOKEN, the dev-only interim token (D-4)" $env $proc) }}
+{{- end }}
+{{- end }}
 {{- if and (ne $env "prod") (eq (toString .Values.env.RECON_SOURCE_BUCKET) "finance-bedrock-reconciliation") }}
 {{- fail (printf "APP_ENV=%s: RECON_SOURCE_BUCKET is the production finance bucket; non-production reads its own anonymised copy (B-55)" $env) }}
 {{- end }}

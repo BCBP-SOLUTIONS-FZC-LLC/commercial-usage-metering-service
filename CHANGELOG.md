@@ -36,6 +36,12 @@ This service has never been deployed to any environment: there is no released ve
 - **`make help` is grouped and complete** (Setup, Quality gates, Tests, Run locally, Build/image/chart, Contracts and docs, Housekeeping). It was missing `test-e2e`, `test-helm`, `helm-access-check`, `coverage-gate` and `docker-build`, said `helm-check` renders three value combinations (it renders the base and the dev, staging and prod overlays) and still described the schema registration targets as coming in phase P3.
 - **`make schema-register` and `make schema-verify`** (`scripts/glue-schemas.sh`): register the four produced events' schemas in the Glue registry (create or add a version, floci or real AWS), and check that each resolves to an `AVAILABLE` version, which is what the api's codec requires at start. Run `schema-verify` against an environment before deploying to it (LLD rev 0.6 B-70). The script's flow is tested with a stub `aws` CLI only; it has not run against floci or AWS (no `aws` CLI here, and port 4571 was in use).
 
+### Fixed (2026-12-03 — Entitlements contract check, LLD B-78)
+
+- The dev-only `ENTITLEMENTS_SERVICE_TOKEN` is no longer an optional env var on staging and prod pods: `optionalSecretKeys` is empty in the base values, set in `values-dev.yaml`, and the chart fails to render it outside dev (test in `test/helm`).
+- The ENT-I3 timeout comment now says Entitlements no longer waits on IAM; the 12 s value is unchanged.
+- Open: `entitlement-usage-q` filter must use `tenant_entitlements_changed` (R-6); turn `FEATURE_ADDON_DRAWDOWN` on before Entitlements' `FEATURE_ADDON_EXPIRY_SETTLEMENT`; re-run the contract test against Entitlements `ab18f6b` before the first deploy.
+
 ### Fixed (2026-12-03 — production-readiness review, LLD B-77)
 
 A review of the whole service (security, money logic, operations) found no critical vulnerability; these are what it did find, all fixed.

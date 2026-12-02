@@ -94,9 +94,9 @@ func TestIstioNativeSidecar(t *testing.T) {
 func TestSecretsPerProcess(t *testing.T) {
 	docs := render(t, "values-prod.yaml")
 	want := map[string][]string{
-		"api":    {"DATABASE_SYSTEM_URL", "DATABASE_URL", "ENTITLEMENTS_SERVICE_TOKEN", "ENTITLEMENT_USAGE_QUEUE_URL", "MEMBERSHIP_USAGE_QUEUE_URL", "SNS_TOPIC_USAGE_EVENTS_ARN", "TENANT_USAGE_QUEUE_URL"},
+		"api":    {"DATABASE_SYSTEM_URL", "DATABASE_URL", "ENTITLEMENT_USAGE_QUEUE_URL", "MEMBERSHIP_USAGE_QUEUE_URL", "SNS_TOPIC_USAGE_EVENTS_ARN", "TENANT_USAGE_QUEUE_URL"},
 		"ingest": {"DATABASE_SYSTEM_URL", "GATEWAY_USAGE_QUEUE_URL"}, // never calls Entitlements
-		"worker": {"APICOUNT_VALKEY_URL", "DATABASE_SYSTEM_URL", "ENTITLEMENTS_SERVICE_TOKEN"},
+		"worker": {"APICOUNT_VALKEY_URL", "DATABASE_SYSTEM_URL"},
 	}
 	for c, keys := range want {
 		_, secret := envOf(containers(podTemplate(find(docs, "Deployment", serviceName+"-"+c)))[0])
@@ -108,7 +108,7 @@ func TestSecretsPerProcess(t *testing.T) {
 	}
 	_, jobSecret := envOf(containers(podTemplate(find(docs, "CronJob", serviceName+"-period-close")))[0])
 	sort.Strings(jobSecret[serviceName])
-	if w := []string{"APICOUNT_VALKEY_URL", "DATABASE_SYSTEM_URL", "ENTITLEMENTS_SERVICE_TOKEN", "GATEWAY_USAGE_QUEUE_URL"}; !reflect.DeepEqual(jobSecret[serviceName], w) {
+	if w := []string{"APICOUNT_VALKEY_URL", "DATABASE_SYSTEM_URL", "GATEWAY_USAGE_QUEUE_URL"}; !reflect.DeepEqual(jobSecret[serviceName], w) {
 		t.Errorf("jobs secrets: got %v, want %v", jobSecret, w)
 	}
 	_, mig := envOf(containers(podTemplate(find(docs, "Job", serviceName+"-migrate")))[0])
@@ -129,6 +129,14 @@ func TestSecretsPerProcess(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(synced, ","), "ENTITLEMENTS_SERVICE_TOKEN") {
 		t.Error("prod must not sync the dev-only x-service-token")
+	}
+	// Staging and prod pods must not even reference the token as an optional env var.
+	for _, ov := range []string{"values-staging.yaml", "values-prod.yaml"} {
+		for _, c := range []string{"api", "worker"} {
+			if _, sec := envOf(containers(podTemplate(find(render(t, ov), "Deployment", serviceName+"-"+c)))[0]); strings.Contains(jsonOf(sec), "ENTITLEMENTS_SERVICE_TOKEN") {
+				t.Errorf("%s %s references ENTITLEMENTS_SERVICE_TOKEN", ov, c)
+			}
+		}
 	}
 	if dev := find(render(t, "values-dev.yaml"), "ExternalSecret", serviceName); !strings.Contains(jsonOf(dig(dev, "spec")["data"]), "ENTITLEMENTS_SERVICE_TOKEN") {
 		t.Error("dev syncs the x-service-token")
@@ -203,6 +211,7 @@ func TestRenderGuards(t *testing.T) {
 		{"values-staging.yaml", []string{"--set", "gateway.operator.jwt.jwksURI="}, true, "gateway.operator.jwt.issuer and jwksURI must be set"},
 		// The dev-only interim Entitlements token is not admitted outside dev (D-4).
 		{"values-prod.yaml", []string{"--set", "externalSecret.optionalKeys[0]=ENTITLEMENTS_SERVICE_TOKEN"}, true, "ENTITLEMENTS_SERVICE_TOKEN"},
+		{"values-staging.yaml", []string{"--set", "optionalSecretKeys.api[0]=ENTITLEMENTS_SERVICE_TOKEN"}, true, "optionalSecretKeys.api references ENTITLEMENTS_SERVICE_TOKEN"},
 	} {
 		out, err := helmTemplate(c.overlay, c.pipe, c.extra...)
 		if err == nil || !strings.Contains(string(out), c.msg) {

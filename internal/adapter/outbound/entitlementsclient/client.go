@@ -31,8 +31,9 @@ import (
 const (
 	DefaultBaseURL = "http://commercial-entitlements.commercial.svc:8080"
 	DefaultTimeout = 2 * time.Second
-	// DefaultDrawdownTimeout bounds ENT-I3: Entitlements recomputes the tenant
-	// (an IAM call, 10 s timeout) before it answers 201 (B-41).
+	// DefaultDrawdownTimeout bounds ENT-I3. Entitlements (f909150) now answers
+	// without waiting on its IAM recompute, so 12 s is more generous than the
+	// call needs; it is kept as headroom for a slow database (B-41, B-78).
 	DefaultDrawdownTimeout = 12 * time.Second
 
 	limitKeyTokens = "llm_token_quota_monthly"

@@ -16,6 +16,10 @@ ingest:
 worker:
   replicas: 1
   pdb: { minAvailable: 0 }
+optionalSecretKeys:
+  api: [ENTITLEMENTS_SERVICE_TOKEN]
+  worker: [ENTITLEMENTS_SERVICE_TOKEN]
+  jobs: [ENTITLEMENTS_SERVICE_TOKEN]
 externalSecret:
   secretPath: commercial/dev/usage-metering
   migrateSecretPath: commercial/dev/usage-metering-migrate
