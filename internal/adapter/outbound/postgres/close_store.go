@@ -433,9 +433,32 @@ func (CloseStore) RecordSettlement(ctx context.Context, s port.Settlement, r dom
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE addon_settlements SET status = 'recorded', tokens_covered = $2, response = $3::jsonb,
+	// 'failed' is accepted too: an operator may have marked the row failed
+	// while the call was in flight. Entitlements recorded the drawdown, so the
+	// row must say so, or tokens_covered stays unset and the expected ceiling
+	// (V + Sc) is understated.
+	tag, err := tx.Exec(ctx, `UPDATE addon_settlements SET status = 'recorded', tokens_covered = $2, response = $3::jsonb,
 			recorded_at = now(), attempts = attempts + 1, last_error = NULL
-		WHERE request_id = $1 AND status = 'pending'`, s.RequestID, r.TokensCovered, string(resp))
+		WHERE request_id = $1 AND status IN ('pending', 'failed')`, s.RequestID, r.TokensCovered, string(resp))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		// Already recorded (a retry that raced): fine. Anything else is a lost update.
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status::text FROM addon_settlements WHERE request_id = $1`, s.RequestID).Scan(&status); err != nil {
+			return fmt.Errorf("settlement %s not found to record: %w", s.RequestID, err)
+		}
+		if status != "recorded" {
+			return fmt.Errorf("settlement %s is %s, not recordable", s.RequestID, status)
+		}
+		return nil
+	}
+	// A recorded drawdown changes what Entitlements publishes (V and the
+	// ceiling V + Sc): ask the worker to re-read ENT-I1 now instead of waiting
+	// for the event or the next resync, so the expected ceiling is not stale.
+	_, err = tx.Exec(ctx, `UPDATE tenant_metering SET sync_requested_at = greatest(coalesce(sync_requested_at, '-infinity'), now())
+		WHERE tenant_id = $1`, s.TenantID)
 	return err
 }
 

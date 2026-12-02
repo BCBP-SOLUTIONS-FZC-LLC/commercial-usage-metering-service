@@ -173,4 +173,46 @@ spec:
           annotations:
             summary: More than 1,000 outbox events pending
             description: The api's outbox runner is not publishing (SNS, Glue or the database). Runbook docs/runbooks/README.md.
+    # Workload health. kube-state-metrics series carry no service="…" const label,
+    # so these match by namespace and workload name; UsageMeteringWorkerNoLeader
+    # reads this service's own gauge. Runbook docs/runbooks/jobs-and-workers.md.
+    - name: commercial_usage_metering_runtime
+      rules:
+        # A CronJob run failed (the Job object is kept per failedJobsHistoryLimit,
+        # so the alert clears when it ages out or the Job is deleted).
+        - alert: UsageMeteringCronJobFailed
+          expr: kube_job_status_failed{namespace="{{ .Release.Namespace }}",job_name=~"commercial-usage-metering-.*"} > 0
+          for: 5m
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: CronJob run {{ "{{ $labels.job_name }}" }} failed
+            description: A CronJob pod failed or hit its deadline. period-close-catchup resumes a failed close, but a failed prune or partition job does not retry until its next schedule. Runbook docs/runbooks/jobs-and-workers.md.
+        # No successful run in two days for the daily maintenance jobs: unbounded
+        # growth or a missing partition would otherwise go unseen for months.
+        - alert: UsageMeteringCronJobStale
+          expr: |
+            time() - kube_cronjob_status_last_successful_time{namespace="{{ .Release.Namespace }}",cronjob=~"commercial-usage-metering-(partition-maintenance|outbox-prune|processed-events-prune|trial-usage-report)"} > 2 * 86400
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: CronJob {{ "{{ $labels.cronjob }}" }} has not succeeded for over two days
+            description: The daily job last succeeded more than 48 hours ago (suspended, failing or not scheduled). Runbook docs/runbooks/jobs-and-workers.md.
+        - alert: UsageMeteringReplicasUnavailable
+          expr: kube_deployment_status_replicas_unavailable{namespace="{{ .Release.Namespace }}",deployment=~"commercial-usage-metering-(api|ingest|worker)"} > 0
+          for: 10m
+          labels: { severity: critical, sev: SEV-2, team: commercial }
+          annotations:
+            summary: Replicas of {{ "{{ $labels.deployment }}" }} unavailable
+            description: At least one replica has been unavailable for 10 minutes (crash loop, failing readiness, or a stuck rollout). Runbook docs/runbooks/jobs-and-workers.md.
+        # Exactly one worker holds the advisory lock; none means limits are not
+        # rendered, the ceiling is not read back and restores are not emitted.
+        - alert: UsageMeteringWorkerNoLeader
+          expr: |
+            sum(commercial_usage_metering_worker_leader{ {{- $s -}} }) == 0
+              or
+            absent(commercial_usage_metering_worker_leader{ {{- $s -}} })
+          for: 5m
+          labels: { severity: critical, sev: SEV-2, team: commercial }
+          annotations:
+            summary: No worker holds the leader lock
+            description: No worker has led for 5 minutes (the workers are down, cannot reach Postgres, or the lock is held by a hung session). Runbook docs/runbooks/jobs-and-workers.md.
 {{- end }}

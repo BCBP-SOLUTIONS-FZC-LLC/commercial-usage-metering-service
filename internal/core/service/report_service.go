@@ -163,6 +163,17 @@ func (s *MaintenanceService) Partitions(ctx context.Context) (PartitionResult, e
 	return res, err
 }
 
+// PruneRenderApplies deletes finished render_applies older than retention.
+func (s *MaintenanceService) PruneRenderApplies(ctx context.Context, retention time.Duration) (int64, error) {
+	var n int64
+	err := s.tx.RunInTx(ctx, func(ctx context.Context) error {
+		var err error
+		n, err = s.store.PruneRenderApplies(ctx, retention)
+		return err
+	})
+	return n, err
+}
+
 // PruneIdempotency deletes idempotency_records past the 24 h replay window
 // (§4.2.13).
 func (s *MaintenanceService) PruneIdempotency(ctx context.Context) (int64, error) {

@@ -153,3 +153,18 @@ func TestTrialReportRoute(t *testing.T) {
 	w = do(t, h, http.MethodGet, path, opHdr(nilTenant), "")
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
+
+func TestCSVSafe(t *testing.T) {
+	for in, want := range map[string]string{
+		"":              "",
+		"pro":           "pro",
+		"=HYPERLINK(1)": "'=HYPERLINK(1)",
+		"+1":            "'+1",
+		"-2":            "'-2",
+		"@SUM(A1)":      "'@SUM(A1)",
+		"\tx":           "'\tx",
+		"a=b":           "a=b",
+	} {
+		assert.Equal(t, want, csvSafe(in), in)
+	}
+}

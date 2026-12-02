@@ -94,9 +94,9 @@ func TestIstioNativeSidecar(t *testing.T) {
 func TestSecretsPerProcess(t *testing.T) {
 	docs := render(t, "values-prod.yaml")
 	want := map[string][]string{
-		"api":    {"DATABASE_SYSTEM_URL", "DATABASE_URL", "ENTITLEMENTS_SERVICE_TOKEN", "ENTITLEMENT_USAGE_QUEUE_URL", "MEMBERSHIP_USAGE_QUEUE_URL", "SNS_TOPIC_USAGE_EVENTS_ARN", "TENANT_USAGE_QUEUE_URL"},
+		"api":    {"DATABASE_SYSTEM_URL", "DATABASE_URL", "ENTITLEMENT_USAGE_QUEUE_URL", "MEMBERSHIP_USAGE_QUEUE_URL", "SNS_TOPIC_USAGE_EVENTS_ARN", "TENANT_USAGE_QUEUE_URL"},
 		"ingest": {"DATABASE_SYSTEM_URL", "GATEWAY_USAGE_QUEUE_URL"}, // never calls Entitlements
-		"worker": {"APICOUNT_VALKEY_URL", "DATABASE_SYSTEM_URL", "ENTITLEMENTS_SERVICE_TOKEN"},
+		"worker": {"APICOUNT_VALKEY_URL", "DATABASE_SYSTEM_URL"},
 	}
 	for c, keys := range want {
 		_, secret := envOf(containers(podTemplate(find(docs, "Deployment", serviceName+"-"+c)))[0])
@@ -108,7 +108,7 @@ func TestSecretsPerProcess(t *testing.T) {
 	}
 	_, jobSecret := envOf(containers(podTemplate(find(docs, "CronJob", serviceName+"-period-close")))[0])
 	sort.Strings(jobSecret[serviceName])
-	if w := []string{"APICOUNT_VALKEY_URL", "DATABASE_SYSTEM_URL", "ENTITLEMENTS_SERVICE_TOKEN", "GATEWAY_USAGE_QUEUE_URL"}; !reflect.DeepEqual(jobSecret[serviceName], w) {
+	if w := []string{"APICOUNT_VALKEY_URL", "DATABASE_SYSTEM_URL", "GATEWAY_USAGE_QUEUE_URL"}; !reflect.DeepEqual(jobSecret[serviceName], w) {
 		t.Errorf("jobs secrets: got %v, want %v", jobSecret, w)
 	}
 	_, mig := envOf(containers(podTemplate(find(docs, "Job", serviceName+"-migrate")))[0])
@@ -129,6 +129,14 @@ func TestSecretsPerProcess(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(synced, ","), "ENTITLEMENTS_SERVICE_TOKEN") {
 		t.Error("prod must not sync the dev-only x-service-token")
+	}
+	// Staging and prod pods must not even reference the token as an optional env var.
+	for _, ov := range []string{"values-staging.yaml", "values-prod.yaml"} {
+		for _, c := range []string{"api", "worker"} {
+			if _, sec := envOf(containers(podTemplate(find(render(t, ov), "Deployment", serviceName+"-"+c)))[0]); strings.Contains(jsonOf(sec), "ENTITLEMENTS_SERVICE_TOKEN") {
+				t.Errorf("%s %s references ENTITLEMENTS_SERVICE_TOKEN", ov, c)
+			}
+		}
 	}
 	if dev := find(render(t, "values-dev.yaml"), "ExternalSecret", serviceName); !strings.Contains(jsonOf(dig(dev, "spec")["data"]), "ENTITLEMENTS_SERVICE_TOKEN") {
 		t.Error("dev syncs the x-service-token")
@@ -198,6 +206,12 @@ func TestRenderGuards(t *testing.T) {
 		{"values-prod.yaml", []string{"--set", "mesh.inject=false"}, true, "mesh.inject must be true"},
 		{"values-staging.yaml", []string{"--set", "env.RECON_SOURCE_BUCKET=finance-bedrock-reconciliation"}, true, "production finance bucket"},
 		{"values-prod.yaml", []string{"--set-string", "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::000000000000:role/x"}, true, "placeholder account"},
+		// The operator routes must be JWT-protected at the gateway (LLD §10.4).
+		{"values-prod.yaml", []string{"--set", "gateway.operator.jwt.issuer="}, true, "gateway.operator.jwt.issuer and jwksURI must be set"},
+		{"values-staging.yaml", []string{"--set", "gateway.operator.jwt.jwksURI="}, true, "gateway.operator.jwt.issuer and jwksURI must be set"},
+		// The dev-only interim Entitlements token is not admitted outside dev (D-4).
+		{"values-prod.yaml", []string{"--set", "externalSecret.optionalKeys[0]=ENTITLEMENTS_SERVICE_TOKEN"}, true, "ENTITLEMENTS_SERVICE_TOKEN"},
+		{"values-staging.yaml", []string{"--set", "optionalSecretKeys.api[0]=ENTITLEMENTS_SERVICE_TOKEN"}, true, "optionalSecretKeys.api references ENTITLEMENTS_SERVICE_TOKEN"},
 	} {
 		out, err := helmTemplate(c.overlay, c.pipe, c.extra...)
 		if err == nil || !strings.Contains(string(out), c.msg) {
@@ -206,6 +220,48 @@ func TestRenderGuards(t *testing.T) {
 	}
 	if _, err := helmTemplate("values-dev.yaml", false); err != nil {
 		t.Errorf("dev renders without the pipeline values: %v", err)
+	}
+	// With the issuer and JWKS URI the operator route carries the JWT provider.
+	docs := render(t, "values-prod.yaml")
+	op := find(docs, "SecurityPolicy", serviceName+"-operator")
+	if op == nil || !strings.Contains(jsonOf(dig(op, "spec")), "idp.example.invalid") {
+		t.Errorf("operator SecurityPolicy lacks the JWT provider: %v", op)
+	}
+}
+
+// Production hardening of the workloads: the image is pinned by digest as the
+// release pipeline passes it, the api's grace period covers its drain, the Go
+// runtime is bounded by the memory limit, probes do not kill a slow start, and
+// replicas spread across nodes as well as zones.
+func TestProductionHardening(t *testing.T) {
+	pinned := "1.2.3@sha256:" + strings.Repeat("a", 64)
+	docs := render(t, "values-prod.yaml", "--set", "image.tag="+pinned)
+	memlimit := map[string]string{"api": "204MiB", "ingest": "307MiB", "worker": "204MiB"} // 80 % of 256Mi, 384Mi, 256Mi
+	for c, want := range memlimit {
+		d := find(docs, "Deployment", serviceName+"-"+c)
+		pod := podTemplate(d)
+		ctr := containers(pod)[0]
+		if got, _ := ctr["image"].(string); !strings.HasSuffix(got, ":"+pinned) {
+			t.Errorf("%s image %q does not carry the digest-pinned tag", c, got)
+		}
+		env, _ := envOf(ctr)
+		if env["GOMEMLIMIT"] != want {
+			t.Errorf("%s GOMEMLIMIT = %q, want %q", c, env["GOMEMLIMIT"], want)
+		}
+		if dig(ctr, "startupProbe", "httpGet")["path"] != "/livez" || dig(ctr, "startupProbe")["failureThreshold"] != 60 {
+			t.Errorf("%s startupProbe: %v", c, ctr["startupProbe"])
+		}
+		keys := map[string]bool{}
+		for _, tsc := range list(dig(pod, "spec"), "topologySpreadConstraints") {
+			keys[tsc["topologyKey"].(string)] = true
+		}
+		if !keys["topology.kubernetes.io/zone"] || !keys["kubernetes.io/hostname"] {
+			t.Errorf("%s topologySpreadConstraints %v: want zone and hostname", c, keys)
+		}
+	}
+	// preStop 5 s + HTTP drain 30 s + consumers, runners and pool close 10 s: 75 s.
+	if got := dig(podTemplate(find(docs, "Deployment", serviceName+"-api")), "spec")["terminationGracePeriodSeconds"]; got != 75 {
+		t.Errorf("api terminationGracePeriodSeconds = %v, want 75", got)
 	}
 }
 
@@ -271,6 +327,7 @@ func TestAlerts(t *testing.T) {
 		"UsageMeteringPeriodOverdue", "UsageMeteringRestoreHeld", "UsageMeteringAddonSettlementFailed",
 		"UsageMeteringEntitlementsClientError", "UsageMeteringReconciliationDelta", "UsageMeteringContentInFeed",
 		"UsageMeteringPartitionMissing", "UsageMeteringDLQNotEmpty", "UsageMeteringOutboxBacklog",
+		"UsageMeteringCronJobFailed", "UsageMeteringCronJobStale", "UsageMeteringReplicasUnavailable", "UsageMeteringWorkerNoLeader",
 	}
 	for _, a := range want {
 		if !names[a] {
@@ -298,7 +355,10 @@ func TestAlerts(t *testing.T) {
 		if labels["severity"] == nil || labels["sev"] == nil {
 			t.Errorf("%v: severity and sev labels", r["alert"])
 		}
-		if !strings.Contains(r["expr"].(string), `service="commercial-usage-metering"`) {
+		// Our own series carry the const label service="…"; kube-state-metrics
+		// series (the workload-health group) are scoped by workload name instead.
+		expr := r["expr"].(string)
+		if !strings.Contains(expr, `service="commercial-usage-metering"`) && !strings.Contains(expr, "commercial-usage-metering-") {
 			t.Errorf("%v: expression not scoped to the service: %v", r["alert"], r["expr"])
 		}
 		links := runbook.FindAllString(jsonOf(r["annotations"]), -1)

@@ -35,6 +35,18 @@ app.kubernetes.io/component: {{ .component }}
 {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
 {{- end }}
 
+{{/* GOMEMLIMIT for a container: 80 % of its memory limit, in MiB, so the Go
+     runtime collects before the kernel OOM-kills the pod. Understands Mi and
+     Gi limits; anything else renders nothing (no GOMEMLIMIT). */}}
+{{- define "usage.goMemLimit" -}}
+{{- $m := toString . -}}
+{{- if regexMatch "^[0-9]+Mi$" $m -}}
+{{- div (mul (trimSuffix "Mi" $m | int) 80) 100 }}MiB
+{{- else if regexMatch "^[0-9]+Gi$" $m -}}
+{{- div (mul (mul (trimSuffix "Gi" $m | int) 1024) 80) 100 }}MiB
+{{- end -}}
+{{- end }}
+
 {{/* The Secret every process reads (ExternalSecret target, or existingSecret). */}}
 {{- define "usage.secretName" -}}
 {{- .Values.existingSecret | default (include "usage.name" .) -}}
@@ -110,7 +122,9 @@ Usage: include "usage.env" (dict "ctx" $ "overrides" .env "keys" .secretKeys "op
 Render-time guards. Staging and prod (env.APP_ENV): the mesh, PeerAuthentication,
 AuthorizationPolicy and NetworkPolicy on (LLD §10.1, §10.2), the IRSA role on
 the ServiceAccount (SQS, SNS, Glue, the reconciliation bucket), and the
-Postgres CIDRs set. The deploy pipeline supplies the account values.
+Postgres CIDRs set, the platform-realm JWT issuer and JWKS URI for the operator
+routes when the gateway routes render, and no dev-only Entitlements token. The
+deploy pipeline supplies the account values.
 */}}
 {{- define "usage.validate" -}}
 {{- if has (toString .Values.env.APP_ENV) (list "staging" "prod") -}}
@@ -129,6 +143,19 @@ Postgres CIDRs set. The deploy pipeline supplies the account values.
 {{- end }}
 {{- if not .Values.networkPolicy.postgresCIDRs }}
 {{- fail (printf "APP_ENV=%s: networkPolicy.postgresCIDRs is empty, which would admit any destination on the Postgres ports" $env) }}
+{{- end }}
+{{- if .Values.gateway.enabled }}
+{{- if not (and .Values.gateway.operator.jwt.issuer .Values.gateway.operator.jwt.jwksURI) }}
+{{- fail (printf "APP_ENV=%s: gateway.operator.jwt.issuer and jwksURI must be set (the platform-realm JWT provider for UM-O1..UM-O7, LLD §10.4); without them the operator routes rely on the gateway-wide policy and the identity headers alone. The deploy pipeline supplies them." $env) }}
+{{- end }}
+{{- end }}
+{{- if has "ENTITLEMENTS_SERVICE_TOKEN" (.Values.externalSecret.optionalKeys | default list) }}
+{{- fail (printf "APP_ENV=%s: ENTITLEMENTS_SERVICE_TOKEN in externalSecret.optionalKeys is the dev-only interim token (D-4); outside dev Entitlements admits this service by its mTLS principal" $env) }}
+{{- end }}
+{{- range $proc, $keys := (.Values.optionalSecretKeys | default dict) }}
+{{- if has "ENTITLEMENTS_SERVICE_TOKEN" ($keys | default list) }}
+{{- fail (printf "APP_ENV=%s: optionalSecretKeys.%s references ENTITLEMENTS_SERVICE_TOKEN, the dev-only interim token (D-4)" $env $proc) }}
+{{- end }}
 {{- end }}
 {{- if and (ne $env "prod") (eq (toString .Values.env.RECON_SOURCE_BUCKET) "finance-bedrock-reconciliation") }}
 {{- fail (printf "APP_ENV=%s: RECON_SOURCE_BUCKET is the production finance bucket; non-production reads its own anonymised copy (B-55)" $env) }}

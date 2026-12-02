@@ -194,7 +194,7 @@ func TestGrants_MatchTheMatrix(t *testing.T) {
 		"usage_system/limit_sync_state":        "DELETE,INSERT,SELECT,UPDATE",
 		"usage_system/quota_event_log":         "DELETE,INSERT,SELECT",
 		"usage_system/usage_corrections":       "INSERT,SELECT",
-		"usage_system/render_applies":          "INSERT,SELECT,UPDATE",
+		"usage_system/render_applies":          "DELETE,INSERT,SELECT,UPDATE",
 		"usage_system/reconciliation_runs":     "INSERT,SELECT,UPDATE",
 		"usage_system/reconciliation_findings": "INSERT,SELECT",
 		"usage_system/trial_usage_reports":     "INSERT,SELECT",
@@ -273,7 +273,7 @@ func TestMigrations_DownThenUpAgain(t *testing.T) {
 	d := newDB(t)
 	ctx := context.Background()
 	runner := &pgmigrate.Runner{FS: os.DirFS(repoFile("internal", "adapter", "outbound", "postgres", "migrations")), DSN: d.dsn["usage_migrate"]}
-	require.NoError(t, runner.Down(ctx, 5)) // every domain migration (000001–000005)
+	require.NoError(t, runner.Down(ctx, 6)) // every domain migration (000001–000006)
 	assert.Zero(t, queryInt(t, ctx, d.super, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public'
 		AND tablename IN ('tenant_metering', 'usage_events', 'period_totals', 'purged_tenants')`))
 	assert.Zero(t, queryInt(t, ctx, d.super, `SELECT count(*) FROM pg_policies WHERE tablename = 'pending_audit_entries'`))

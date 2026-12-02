@@ -18,6 +18,7 @@ const (
 	RejectContent      RejectReason = "content"           // a prompt/answer field (USG-INV-10)
 	RejectInvalid      RejectReason = "invalid"           // a required field missing or malformed
 	RejectFutureTime   RejectReason = "future_time_clamp" // timestamp too far ahead
+	RejectPastTime     RejectReason = "past_time_clamp"   // its period ended longer ago than the late-record window (cannot be re-closed)
 	RejectPayerMissing RejectReason = "payer_missing"     // INGEST_REQUIRE_PAYER and no payer
 )
 
@@ -27,6 +28,16 @@ var ContentFields = []string{"prompt", "completion", "messages", "content"}
 
 // CapabilityMaxLen bounds the free-text capability (USG-INV-10).
 const CapabilityMaxLen = 64
+
+// Bounds on the feed's text fields. Identifiers are rejected above the bound
+// (a task_class is a metric label, a backend keys the reconciliation); free
+// text is cut, as capability is.
+const (
+	IdentifierMaxLen    = 128 // model_profile, backend
+	TaskClassMaxLen     = 64
+	CorrelationIDMaxLen = 256
+	ResidencyMaxLen     = 64
+)
 
 // UnknownTaskClass is stored when no task class is sent or mapped.
 const UnknownTaskClass = "unknown"
@@ -98,6 +109,7 @@ func (r UsageRecord) Tokens() int64 { return r.TokensIn + r.TokensOut }
 // IngestPolicy is the configuration validation depends on (LLD §12).
 type IngestPolicy struct {
 	MaxFutureSkew time.Duration     // MAX_FUTURE_SKEW
+	LateWindow    time.Duration     // LATE_RECORD_REVISION_WINDOW (0: no lower bound): a record whose period ended longer ago than this (plus a day) can no longer be re-closed
 	RequirePayer  bool              // INGEST_REQUIRE_PAYER
 	TaskClassMap  map[string]string // TASK_CLASS_MAP: model_profile → task_class
 }
@@ -132,6 +144,13 @@ func (p IngestPolicy) Validate(raw RawUsageRecord, now time.Time) (UsageRecord, 
 	if skew := p.MaxFutureSkew; skew > 0 && at.After(now.Add(skew)) {
 		return UsageRecord{}, reject(RejectFutureTime, "timestamp %s is more than %s ahead", at.UTC().Format(time.RFC3339), skew)
 	}
+	// Measured from the END of the record's period, as the close does (§9.4):
+	// a record for a period that is still open, or closed within the late-record
+	// window, is countable however old its timestamp. Only one beyond the window
+	// (plus a day of margin) can no longer be re-closed.
+	if w := p.LateWindow; w > 0 && MonthlyPeriodFor(at).End.Add(w+24*time.Hour).Before(now) {
+		return UsageRecord{}, reject(RejectPastTime, "timestamp %s is beyond the late-record window of its period", at.UTC().Format(time.RFC3339))
+	}
 	profile, ok := nonEmpty(raw.ModelProfile)
 	if !ok {
 		return UsageRecord{}, reject(RejectInvalid, "model_profile required")
@@ -139,6 +158,9 @@ func (p IngestPolicy) Validate(raw RawUsageRecord, now time.Time) (UsageRecord, 
 	backend, ok := nonEmpty(raw.Backend)
 	if !ok {
 		return UsageRecord{}, reject(RejectInvalid, "backend required")
+	}
+	if utf8.RuneCountInString(profile) > IdentifierMaxLen || utf8.RuneCountInString(backend) > IdentifierMaxLen {
+		return UsageRecord{}, reject(RejectInvalid, "model_profile and backend must be at most %d characters", IdentifierMaxLen)
 	}
 
 	rec := UsageRecord{
@@ -148,10 +170,13 @@ func (p IngestPolicy) Validate(raw RawUsageRecord, now time.Time) (UsageRecord, 
 		ModelProfile:  profile,
 		Backend:       backend,
 		TaskClass:     UnknownTaskClass,
-		CorrelationID: optional(raw.CorrelationID),
-		Residency:     optional(raw.Residency),
+		CorrelationID: optionalMax(raw.CorrelationID, CorrelationIDMaxLen),
+		Residency:     optionalMax(raw.Residency, ResidencyMaxLen),
 	}
 	if tc, ok := nonEmpty(raw.TaskClass); ok {
+		if utf8.RuneCountInString(tc) > TaskClassMaxLen {
+			return UsageRecord{}, reject(RejectInvalid, "task_class must be at most %d characters", TaskClassMaxLen)
+		}
 		rec.TaskClass = tc
 	} else if tc, ok := p.TaskClassMap[profile]; ok && tc != "" {
 		rec.TaskClass = tc
@@ -186,11 +211,14 @@ func nonEmpty(s *string) (string, bool) {
 	return v, v != ""
 }
 
-func optional(s *string) *string {
-	if v, ok := nonEmpty(s); ok {
-		return &v
+// optionalMax is optional, cut to at most n characters.
+func optionalMax(s *string, n int) *string {
+	v, ok := nonEmpty(s)
+	if !ok {
+		return nil
 	}
-	return nil
+	v = truncateRunes(v, n)
+	return &v
 }
 
 // truncateRunes cuts s to at most n characters, never mid-rune.

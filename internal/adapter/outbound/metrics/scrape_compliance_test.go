@@ -51,6 +51,8 @@ func TestScrapeComplies(t *testing.T) {
 	c.Settlement(domain.SettlementPeriodClose, "recorded", 1)
 	c.LateBeyondWindow(1)
 	Recon{}.ReconCompleted("bedrock", 1, 1)
+	SetWorkerLeader(true)
+	SetWorkerLeader(false)
 
 	rep, err := obsregistry.Validate(gincommon.MetricsGatherer(), obsregistry.Options{})
 	require.NoError(t, err)

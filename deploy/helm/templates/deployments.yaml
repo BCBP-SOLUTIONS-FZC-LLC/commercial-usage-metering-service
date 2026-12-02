@@ -53,9 +53,17 @@ spec:
       terminationGracePeriodSeconds: {{ $p.v.terminationGracePeriodSeconds }}
       securityContext:
         {{- include "usage.podSecurityContext" $ | nindent 8 }}
+      # Spread across zones and, within a zone, across nodes: two replicas on
+      # one node would lose both (and the worker's standby) to one node failure.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "usage.selectorLabels" $c | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:
@@ -74,6 +82,12 @@ spec:
               protocol: TCP
           env:
             {{- include "usage.env" (dict "ctx" $ "overrides" $p.v.env "keys" $p.keys "optional" $p.optional "secretName" (include "usage.secretName" $)) | nindent 12 }}
+            {{- $gml := include "usage.goMemLimit" $p.v.resources.limits.memory }}
+            {{- if $gml }}
+            # 80 % of the memory limit: the Go GC works harder before the kernel OOM-kills the pod.
+            - name: GOMEMLIMIT
+              value: {{ $gml | quote }}
+            {{- end }}
           {{- with $p.v.preStopSleepSeconds }}
           lifecycle:
             # Endpoint removal reaches the gateway and the mesh before SIGTERM.
@@ -81,6 +95,15 @@ spec:
               sleep:
                 seconds: {{ . }}
           {{- end }}
+          # Slow starts (the pool and AWS config load) must not be killed by the
+          # liveness probe: it takes over only after /livez has answered once,
+          # and up to 60 x 2 s are allowed for that first answer.
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
           livenessProbe:
             httpGet:
               path: /livez

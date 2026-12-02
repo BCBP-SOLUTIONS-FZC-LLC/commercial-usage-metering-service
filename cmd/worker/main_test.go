@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -68,4 +69,14 @@ func TestIntervalsDefaults(t *testing.T) {
 	assert.Equal(t, 60*time.Second, iv.ceiling)
 	assert.Equal(t, 60*time.Second, iv.sample)
 	assert.Equal(t, 15*time.Minute, iv.resync)
+}
+
+// A panic in one periodic job becomes an error: it must not kill the leader.
+func TestRunJob_RecoversFromPanic(t *testing.T) {
+	err := runJob(context.Background(), func(context.Context) error { panic("nil map write") })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "panic: nil map write")
+	assert.NoError(t, runJob(context.Background(), func(context.Context) error { return nil }))
+	boom := errors.New("boom")
+	assert.ErrorIs(t, runJob(context.Background(), func(context.Context) error { return boom }), boom)
 }

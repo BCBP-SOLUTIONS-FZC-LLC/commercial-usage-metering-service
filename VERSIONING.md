@@ -132,7 +132,7 @@ The chart deploys the `api`, `ingest` and `worker` Deployments, **seven** CronJo
 
 ## Maintainer release process
 
-`.github/workflows/release.yml` implements **validate → build → docker (CVE scan, sign) → deploy-gate → publish**. Read this before you tag: the **deploy gate is part of the release and is not skippable** — it deploys the just-published image to the `production` environment, so a tag is a production deployment decision, not only a version.
+`.github/workflows/release.yml` implements **validate → build → docker (CVE scan, sign) → deploy-gate → publish**. Read this before you tag: the **deploy gate is part of a stable release and is not skippable** — it deploys the just-published image (pinned by digest) to the `production` environment, so a stable tag is a production deployment decision, not only a version. Pre-release tags (`-rc`, `-beta`) skip the gate.
 
 When cutting a tagged release:
 
@@ -154,7 +154,7 @@ When cutting a tagged release:
    - `validate-test` and `validate-quality`: the same reusable gates `ci.yml` uses, re-run at the exact tagged commit (the 95 % coverage gate, `go-arch-lint`, the invariant and metric scripts, Swagger drift, Helm render and the access matrix, `promtool`).
    - `build`: verifies the tag matches the checkout (`verify-release-tag.sh`), verifies the CHANGELOG entry exists, and cross-compiles the **`cmd/server`** binary for five platforms (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`) with a `.sha256` each. The image carries all five commands; the standalone binary is the api only.
    - `docker`: builds and pushes the semver-tagged image (tag scheme above), scans it with Trivy (fails the release on CRITICAL/HIGH), generates a CycloneDX SBOM and SLSA provenance, signs with Cosign and verifies the signature.
-   - `deploy-gate` (needs `KUBECONFIG_B64`, `PROMETHEUS_URL` and the `USAGE_METERING_*` environment variables; **fails loudly if any is missing**): `helm upgrade --install --atomic` to the `commercial` namespace with `values-prod.yaml` and pipeline values (image tag, IRSA role, CIDRs), verifies the deployed digest equals what was signed, waits for the `api`, `ingest` and `worker` rollouts, then a 2-minute Prometheus check that the 5xx rate stays under 1 %; on failure it runs `helm rollback`.
+   - `deploy-gate` (stable tags only; needs `KUBECONFIG_B64`, `PROMETHEUS_URL` and the `USAGE_METERING_*` environment variables, now including `USAGE_METERING_OPERATOR_JWT_ISSUER` and `USAGE_METERING_OPERATOR_JWKS_URI`; **fails loudly if any is missing**): `helm upgrade --install --atomic` to the `commercial` namespace with `values-prod.yaml` and pipeline values (image tag, IRSA role, CIDRs), verifies the deployed digest equals what was signed, waits for the `api`, `ingest` and `worker` rollouts, then a 2-minute Prometheus check that the 5xx rate stays under 1 %; on failure it runs `helm rollback`.
    - `publish`: creates the GitHub Release with the CHANGELOG section as notes, the binaries, checksums, SBOM and provenance attached. Runs only if `build`, `docker` and `deploy-gate` all succeeded.
 8. **After the release:** confirm the first `period-close` window is healthy before the 1st of the month (the CronJobs are in the release), and the feed, limit and ceiling alerts are quiet.
 9. **Notify consumers:** Entitlements (UM-I2 caller, ENT-I1/ENT-I3 counterpart, `FEATURE_CONVERSION_RESET`), Billing (`UsagePeriodClosed` revisions, UM-I1), Audit Log (`usage-audit-q` filter, AL-5 admission), the AI team (the feed envelope, the Gateway allow-list), Platform edge (gateway routes UM-T1 and UM-O1 to UM-O7, the configuration APIs), Finance (reconciliation and the trial report), Notification (`TenantQuota*`), and the frontend if UM-T1's body changed. Hand-offs live in `docs/contract-findings/`.
@@ -166,7 +166,7 @@ When cutting a tagged release:
 | `v1.1.0-rc.1` | Release candidate; not for production unless approved |
 | `v1.1.0-beta.1` | Early integration testing |
 
-Both match the `v[0-9]*.[0-9]*.[0-9]*-*` tag trigger and produce a signed, scanned image, but **never a `latest` tag**. Note that `release.yml` runs the deploy gate for them too, and the gate always targets the `production` environment (`workflow_dispatch` only supplies the tag), so a pre-release tag also deploys to production. Do not push an `-rc` or `-beta` tag for a build that must not reach production until the workflow gains an environment input.
+Both match the `v[0-9]*.[0-9]*.[0-9]*-*` tag trigger and produce a signed, scanned image, but **never a `latest` tag**, and `release.yml` **does not run the deploy gate for them**: a pre-release is built, scanned, signed and published, not deployed. A stable tag is the production deployment decision.
 
 ## Compatibility matrix
 

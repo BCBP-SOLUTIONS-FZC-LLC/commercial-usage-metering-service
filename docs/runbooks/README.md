@@ -13,7 +13,9 @@ Operational runbooks for `commercial-usage-metering` (LLD §20). Each alert in `
 | `UsageMeteringReconciliationDelta` | SEV-3 | [reconciliation-delta](reconciliation-delta.md) |
 | `UsageMeteringPartitionMissing` | SEV-3 | [partition-missing](partition-missing.md) |
 | `UsageMeteringContentInFeed` | SEV-2 (Security) | [feed-silent-or-ingest-lag](feed-silent-or-ingest-lag.md#content-in-the-feed) |
+| `UsageMeteringCronJobFailed`, `UsageMeteringCronJobStale`, `UsageMeteringReplicasUnavailable`, `UsageMeteringWorkerNoLeader` | SEV-3 / SEV-2 | [jobs-and-workers](jobs-and-workers.md) |
 | `UsageMeteringEntitlementsClientError`, `UsageMeteringOutboxBacklog` | SEV-3 | below |
+| (no alert) Database loss, restore, replay | — | [backup-restore](backup-restore.md) |
 
 ## Ground rules
 

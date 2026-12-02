@@ -81,6 +81,10 @@ var (
 	PartitionDefaultRows                gincommon.Gauge
 	AddonSettlementsFailed              gincommon.Gauge
 	AddonSettlementPendingMaxAgeSeconds gincommon.Gauge
+
+	// WorkerLeader is 1 on the worker that holds the leader lease and 0 on a
+	// standby; UsageMeteringWorkerNoLeader fires when no worker reports 1.
+	WorkerLeader gincommon.Gauge
 )
 
 func must[T any](v T, err error) T {
@@ -187,6 +191,9 @@ func Register() {
 		AddonSettlementsFailed = must(gincommon.NewGauge(nil,
 			"commercial_usage_metering_addon_settlements_failed",
 			"Add-on settlements in failed: an ENT-I3 client defect to fix and reset (LLD §20.4)."))
+		WorkerLeader = must(gincommon.NewGauge(nil,
+			"commercial_usage_metering_worker_leader",
+			"1 on the worker holding the leader lease, 0 on a standby."))
 		AddonSettlementPendingMaxAgeSeconds = must(gincommon.NewGauge(nil,
 			"commercial_usage_metering_addon_settlement_pending_max_age_seconds",
 			"Age of the oldest pending add-on settlement (0 when none)."))
@@ -394,4 +401,16 @@ func (Close) LateBeyondWindow(n int64) {
 	if LateRecordsTotal != nil && n > 0 {
 		LateRecordsTotal.WithLabelValues("true").Add(float64(n))
 	}
+}
+
+// SetWorkerLeader records whether this worker holds the leader lease.
+func SetWorkerLeader(leading bool) {
+	if WorkerLeader == nil {
+		return
+	}
+	if leading {
+		WorkerLeader.Set(1)
+		return
+	}
+	WorkerLeader.Set(0)
 }

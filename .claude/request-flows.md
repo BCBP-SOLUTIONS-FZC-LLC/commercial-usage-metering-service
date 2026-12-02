@@ -6,10 +6,12 @@ Condensed from LLD §8 and §9; the diagrams are in [`../ARCHITECTURE.md`](../AR
 
 1. The AI team's forwarder publishes one `ModelCallCompleted` envelope per Gateway call; `gateway-usage-q` receives it (raw delivery, `EventType` filter).
 2. `events.NewSQSBatchConsumer` receives up to 10, decodes Glue framing, parses the envelope (malformed → DLQ), and calls `feed.Handler.HandleBatch`. The poll observer records lag, or lag 0 on a confirmed empty receive (UM-I2's "drained" signal); a failed receive records nothing.
-3. `HandleBatch` decodes and validates each envelope's records (`IngestPolicy.Validate`); a reject becomes `BatchDeadLetter(reason)` (`content`, `decode`, `invalid`, `future_time_clamp`).
+3. `HandleBatch` decodes and validates each envelope's records (`IngestPolicy.Validate`); a reject becomes `BatchDeadLetter(reason)` (`content`, `decode`, `invalid`, `future_time_clamp`, `past_time_clamp`).
 4. `port.BatchInbox.ProcessBatchOnce` claims the envelope ids (one statement); in that transaction `IngestService.IngestBatch` inserts `usage_events` (`ON CONFLICT (month, call_id) DO NOTHING RETURNING`), ensures the period, increments `usage_counters` in `(tenant_id, period_start, resource)` order, evaluates thresholds and enqueues events.
 5. All accepted items are acknowledged after commit; a failure retries them (a deadlock or serialization failure re-runs the batch up to 3 times first); a non-UUID id is dead-lettered and the rest counted.
 6. Rules: a duplicate adds nothing (USG-INV-3); `payer = platform` goes to `used_platform` only (USG-INV-4); a record whose period is `closed` is stored `late` and picked up by `late-usage-reclose`; an `offboarded` tenant's record is stored but raises no event; a purged tenant's record is dropped and counted.
+
+**Ingest and close (USG-INV-3, USG-INV-5).** `PeriodFor` reads the period row `FOR SHARE` (5 s `lock_timeout`), so ingest waits for a close in flight and then sees `closed` (the record is stored late). Batch retries on deadlock, serialization failure and lock timeout use jittered backoff. A failed multi-message batch is applied message by message so one poison message is the only one retried. Records older than the period end plus `LATE_RECORD_REVISION_WINDOW` plus one day are rejected (`past_time_clamp`).
 
 ## 8.2 API request sampling
 

@@ -39,7 +39,7 @@ graph TD
         valkey["valkey/\nread-only: ceiling reader (ENT-D13), API counter reader\nMGET only (USG-INV-12)"]
         s3["s3source/\nreconciliation CSV (Bedrock CUR) read-only"]
         eventbus["eventbus/\nPublisher → outbox (transactional)\nValidatingCodec + events.GlueCodec\nembedded JSON Schemas"]
-        metrics["metrics/\n26 commercial_usage_metering_* metrics via gincommon\nPushgateway push for CronJobs"]
+        metrics["metrics/\n27 commercial_usage_metering_* metrics via gincommon\nPushgateway push for CronJobs"]
     end
 
     subgraph core["Core  —  internal/core/"]
@@ -213,7 +213,7 @@ sequenceDiagram
     C->>C: Glue decode, parse envelope; malformed → DLQ per message
     C->>+H: HandleBatch(items)
     H->>H: DecodeEnvelope + Policy.Validate per item (§7.3.1)
-    Note over H: rejected → BatchDeadLetter(reason): content, decode, invalid, future_time_clamp
+    Note over H: rejected → BatchDeadLetter(reason): content, decode, invalid, future_time_clamp, past_time_clamp
     H->>+IB: ProcessBatchOnce(envelope ids)
     IB->>DB: BEGIN; INSERT processed_events … ON CONFLICT DO NOTHING (one statement)
     IB->>+ING: fn(ctx, fresh positions) — in that transaction
@@ -234,9 +234,10 @@ sequenceDiagram
 2. `payer = platform` adds to `used_platform` only (USG-INV-4). `payer` is required once the AI team switches the feed on (`INGEST_REQUIRE_PAYER`).
 3. A record whose period is `closed` is stored `late = true` and does not touch closed counters; `late-usage-reclose` picks it up.
 4. A tenant in state `offboarded` is stored but raises no event; a purged tenant's record is dropped and counted.
-5. Counter updates run in `(tenant_id, period_start, resource)` order; a deadlock or serialization failure re-runs the whole batch up to 3 times, then the messages are redelivered.
+5. Counter updates run in `(tenant_id, period_start, resource)` order. The period row is read `FOR SHARE` (with a 5 s `lock_timeout`), so a close in flight finishes first and a record is never counted into a period whose close already committed. A deadlock, serialization failure or lock timeout re-runs the whole batch up to 3 times with jittered backoff, then the messages are redelivered. If a batch fails for another reason and holds more than one message, each message is applied alone and only the failing one is retried (a poison message cannot block its neighbours).
 6. The envelope must carry a UUID `id` and the records' `tenant_id` must equal the envelope's when it names one. Bare records, arrays and nested envelopes are dead-lettered (B-73).
-7. `ingest_progress` (written at most every 5 s per consumer from the poll observer) is what UM-I2 reads to answer `503 INGEST_BEHIND`.
+7. A record is rejected (`past_time_clamp`) when its period ended more than `LATE_RECORD_REVISION_WINDOW` + 1 day ago, and identifier fields have length bounds (`IdentifierMaxLen` 128, `TaskClassMaxLen` 64, `CorrelationIDMaxLen` 256, `ResidencyMaxLen` 64).
+8. `ingest_progress` (written at most every 5 s per consumer from the poll observer) is what UM-I2 reads to answer `503 INGEST_BEHIND`.
 
 ---
 
@@ -267,7 +268,7 @@ sequenceDiagram
     AL->>DB: drain pending_audit_entries → Audit Log (AL-5)
 ```
 
-**Produced events** (`usage-events`): `TenantQuotaWarning`, `TenantQuotaExceeded`, `TenantQuotaRestored`, `UsagePeriodClosed` (revisioned; the Billing and Audit Log consumers read it). `outbox.Enqueue*` is called only from `eventbus/publisher.go` (a guard script enforces it). Published rows are pruned after 8 days by the `outbox-prune` CronJob.
+**Produced events** (`usage-events`): `TenantQuotaWarning`, `TenantQuotaExceeded`, `TenantQuotaRestored`, `UsagePeriodClosed` (revisioned; the Billing and Audit Log consumers read it). `outbox.Enqueue*` is called only from `eventbus/publisher.go` (a guard script enforces it). Published rows are pruned after 8 days by the `outbox-prune` CronJob. `outbox_dead_letters` is deliberately never pruned.
 
 **Consumed events:**
 
@@ -278,7 +279,7 @@ sequenceDiagram
 | `tenant-usage-q` | `TenantConverted`, `TenantSuspended`, `TenantReactivated`, `TenantOffboarded` | `converted_at` (envelope `time`), freeze / unfreeze rendering, terminal state; last-writer-wins on envelope `time` |
 | `membership-usage-q` | `TenantMembershipsPurged` | purge the tenant's metering data (financial records kept) |
 
-Each queue has a `-dlq` (`maxReceiveCount` 5 at the queue, consumer-side forward at 4), an SNS filter on `EventType` and a queue policy that accepts only the topic's ARN. The envelope consumers apply each event once through `port.Inbox` over `inbox.Store` (consumer = queue name); the feed uses `port.BatchInbox`. `processed_events` rows are pruned after 14 days.
+Each queue has a `-dlq` (`maxReceiveCount` 5 at the queue, consumer-side forward at 4), an SNS filter on `EventType` and a queue policy that accepts only the topic's ARN. The envelope consumers apply each event once through `port.Inbox` over `inbox.Store` (consumer = queue name); the feed uses `port.BatchInbox`. `processed_events` rows are pruned after 14 days, and finished `render_applies` rows after `RENDER_APPLIES_RETENTION_DAYS` (30) by `processed-events-prune`.
 
 ---
 
@@ -503,7 +504,7 @@ erDiagram
 | `reconciliation_runs`, `reconciliation_findings`, `trial_usage_reports` | global | reconciliation and the trial report |
 | `outbox_events`, `outbox_dead_letters`, `processed_events`, `pending_audit_entries` | platform libraries | outbox, inbox (one ledger per consumer name, including `gateway-usage-q`) and the audit outbox |
 
-**Migrations.** `postgres.MigrateSchema` runs once per release as `usage_migrate` over `MIGRATION_DATABASE_URL` (direct to Postgres: the migration advisory lock is session-scoped and PgBouncer transaction pooling breaks it; an unset variable is an error, never the app DSN). Order: `outbox.ApplySchema`, `inbox.ApplySchema`, `auditoutbox.ApplySchema`, then the domain migrations `000001`…`000005` (`pgcommon_migrations`). A migration already on `main` is never edited (the guard hook blocks it); changes are additive and two-release backward-compatible.
+**Migrations.** `postgres.MigrateSchema` runs once per release as `usage_migrate` over `MIGRATION_DATABASE_URL` (direct to Postgres: the migration advisory lock is session-scoped and PgBouncer transaction pooling breaks it; an unset variable is an error, never the app DSN). Order: `outbox.ApplySchema`, `inbox.ApplySchema`, `auditoutbox.ApplySchema`, then the domain migrations `000001`…`000006` (`000006` lets `usage_system` delete finished `render_applies` rows) (`pgcommon_migrations`). A migration already on `main` is never edited (the guard hook blocks it); changes are additive and two-release backward-compatible.
 
 **Partitions and retention.** `partition-maintenance` creates `usage_events_YYYY_MM` for the current month and the next three and drops months older than `RAW_USAGE_RETENTION_MONTHS` (13) through a SECURITY DEFINER function executable by `usage_system` only; rows in the default partition are counted and alerted, never moved automatically.
 
@@ -551,7 +552,7 @@ flowchart LR
 
 All logs, metrics and traces go through platform-gincommon (LLD B-76); `forbidigo` and arch-lint keep other libraries out.
 
-- **Metrics.** Tier 1 `platform_*` come from the libraries (HTTP from gincommon, `platform_db_*` from pgcommon, messages/outbox/queue depth from platform-events, audit from platform-audit); the service's own are Tier 3 `commercial_usage_metering_*` (26), created with `gincommon.New*Vec`, with `domain`, `service` and `environment` injected centrally. Labels never hold `tenant_id`, `call_id` or other unbounded values. `outcome` and `route` are reserved by the central vocabulary, so the service uses `result` and `contract`. CronJobs push their registry to the Pushgateway at the end of a run.
+- **Metrics.** Tier 1 `platform_*` come from the libraries (HTTP from gincommon, `platform_db_*` from pgcommon, messages/outbox/queue depth from platform-events, audit from platform-audit); the service's own are Tier 3 `commercial_usage_metering_*` (27, including the `worker_leader` gauge), created with `gincommon.New*Vec`, with `domain`, `service` and `environment` injected centrally. Labels never hold `tenant_id`, `call_id` or other unbounded values. `outcome` and `route` are reserved by the central vocabulary, so the service uses `result` and `contract`. CronJobs push their registry to the Pushgateway at the end of a run.
 - **Checks in CI.** `check-metric-naming.sh` and `scripts/check-metrics.sh` (source), `TestScrapeComplies` (a live scrape validated with `obsregistry.Validate`), `metricslint refs -deny-deprecated` over `deploy/` and the runbooks, and the generated inventory `docs/observability/metric-registry.md` (`make metrics-registry`).
 - **Traces.** `InitTracingWithConfig` in every process, including each CronJob (flushed at exit); `NewSpanTracer` gives pgcommon's query spans the same provider; the Entitlements client starts a span per call; trace context is propagated on outbound calls.
 - **Logs.** gincommon's logger; one `problem response` line per error (WARN, `traceId`, `type`, `status`, `errorCode`), never the detail. No error text from an unclassified error is logged by the boundary. No content, user id or email is logged (USG-INV-10).
@@ -572,7 +573,7 @@ All logs, metrics and traces go through platform-gincommon (LLD B-76); `forbidig
 | Usage feed stops | `UsageMeteringFeedSilent` (needs the Gateway traffic metric scraped); totals fill in when it drains |
 | API counter source unreachable | Samples skipped; the final sample falls back to the last (known loss logged) |
 | Database unavailable | Every process `503`s or stops consuming (`pgcommon.IsUnavailable` → `DB_UNAVAILABLE`); queues hold messages; RTO 30 min |
-| Worker leader lost | Standby takes the lock within `LEADER_LEASE_TTL`; applies re-polled by `remote_revision` |
+| Worker leader lost | Standby takes the lock within `LEADER_LEASE_TTL`; applies re-polled by `remote_revision`. Each liveness check is bounded by one tick, so a hung connection loses the lease instead of holding it; `worker_leader` and `UsageMeteringWorkerNoLeader` show it |
 | Close job crashes | Resumes from `closing` rows; the deterministic `request_id` prevents a double drawdown |
 | ENT-I3 `4xx` (validation) | Settlement `failed`, `UsageMeteringAddonSettlementFailed` |
 | Poison message | Dead-lettered per message; `platform_dlq_depth` alert |

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,16 +107,23 @@ func (f *fakeInbox) ProcessBatchOnce(ctx context.Context, evs []port.InboxEvent,
 	if len(fresh) == 0 {
 		return nil
 	}
-	return fn(ctx, fresh)
+	if err := fn(ctx, fresh); err != nil {
+		for _, i := range fresh { // the transaction rolls back: no claim survives
+			delete(f.seen, evs[i].ID)
+		}
+		return err
+	}
+	return nil
 }
 
 type fakeIngest struct {
-	got  [][]domain.UsageRecord
-	fail bool
+	got    [][]domain.UsageRecord
+	fail   bool
+	failIf func([]domain.UsageRecord) bool // a poison record
 }
 
 func (i *fakeIngest) IngestBatch(_ context.Context, r []domain.UsageRecord) (service.IngestResult, error) {
-	if i.fail {
+	if i.fail || (i.failIf != nil && i.failIf(r)) {
 		return service.IngestResult{}, errors.New("db down")
 	}
 	i.got = append(i.got, r)
@@ -286,4 +294,27 @@ func TestForwarderMessage_IsAccepted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, events.BatchOutcomeAck, rs[0].Outcome)
 	require.Len(t, ing.got, 1)
+}
+
+// A poison message that fails on its own must not drag its neighbours into
+// the retry: the others are acknowledged, only it is retried.
+func TestHandleBatch_PoisonMessageIsIsolated(t *testing.T) {
+	poison := strings.Replace(record, "6f9c1b2e-0000-4000-8000-0000000000aa", "6f9c1b2e-0000-4000-8000-0000000000bb", 1)
+	in := &fakeInbox{}
+	ing := &fakeIngest{failIf: func(rs []domain.UsageRecord) bool {
+		for _, r := range rs {
+			if r.CallID == "6f9c1b2e-0000-4000-8000-0000000000bb" {
+				return true
+			}
+		}
+		return false
+	}}
+	o := &fakeObs{}
+	rs, err := newHandler(in, ing, o).HandleBatch(context.Background(), []events.BatchItem{
+		item(id1, record), item(id2, poison), item(id3, record)})
+	require.NoError(t, err)
+	assert.Equal(t, []events.BatchOutcome{events.BatchOutcomeAck, events.BatchOutcomeRetry, events.BatchOutcomeAck}, outcomes(rs))
+	assert.ErrorIs(t, rs[1].Err, ErrBatch)
+	assert.Equal(t, 1, o.failed)
+	assert.Len(t, ing.got, 2, "the two good messages were each counted")
 }

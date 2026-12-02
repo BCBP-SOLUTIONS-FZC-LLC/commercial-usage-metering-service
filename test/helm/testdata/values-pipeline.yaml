@@ -8,3 +8,11 @@ serviceAccount:
 networkPolicy:
   postgresCIDRs:
     - 10.20.0.0/24
+# The platform-realm JWT provider for the operator routes (UM-O1..UM-O7): the
+# pipeline sets it from USAGE_METERING_OPERATOR_JWT_ISSUER and
+# USAGE_METERING_OPERATOR_JWKS_URI. Placeholder values; .invalid never resolves.
+gateway:
+  operator:
+    jwt:
+      issuer: https://idp.example.invalid/realms/platform
+      jwksURI: https://idp.example.invalid/realms/platform/protocol/openid-connect/certs

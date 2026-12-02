@@ -5,6 +5,7 @@ package http
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 
 	apispec "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/api"
@@ -109,7 +110,9 @@ func healthHandler(checks map[string]Pinger) gin.HandlerFunc {
 func registerDocsRoutes(engine *gin.Engine, docs DocsConfig) {
 	swagger := ginSwagger.WrapHandler(swaggerFiles.Handler)
 	engine.GET("/swagger/*any", func(c *gin.Context) {
-		if docs.AuthToken != "" && c.GetHeader("Authorization") != "Bearer "+docs.AuthToken {
+		// Constant-time: the token must not be recoverable by timing. An empty
+		// token leaves the docs open; cmd/server refuses that outside dev.
+		if docs.AuthToken != "" && subtle.ConstantTimeCompare([]byte(c.GetHeader("Authorization")), []byte("Bearer "+docs.AuthToken)) != 1 {
 			gincommon.AbortWithProblem(c, problem.NewUnauthorizedError("a valid docs token is required"))
 			return
 		}

@@ -32,3 +32,4 @@ Every series carries the const labels `domain="commercial"`, `service="commercia
 | `commercial_usage_metering_render_applies_total` | counter | `target`, `result` | Configuration applies, by target and result. |
 | `commercial_usage_metering_restores_held` | gauge | `resource` | Counters waiting for TenantQuotaRestored, by resource. |
 | `commercial_usage_metering_tokens_ingested_total` | counter | `payer`, `task_class`, `plan` | Tokens counted, by payer, task class and plan. |
+| `commercial_usage_metering_worker_leader` | gauge | — | 1 on the worker holding the leader lease, 0 on a standby. |

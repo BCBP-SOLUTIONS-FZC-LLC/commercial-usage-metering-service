@@ -162,6 +162,10 @@ func (f *fakeMaint) DropPartitionsBefore(_ context.Context, c time.Time) (int, e
 	return 2, f.op("drop")
 }
 func (f *fakeMaint) DefaultPartitionRows(context.Context) (int64, error) { return 3, f.op("default") }
+func (f *fakeMaint) PruneRenderApplies(context.Context, time.Duration) (int64, error) {
+	return 0, nil
+}
+
 func (f *fakeMaint) PruneIdempotency(context.Context, time.Duration) (int64, error) {
 	return 4, f.op("prune")
 }

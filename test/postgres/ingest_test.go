@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"sync"
 	"testing"
 	"time"
@@ -243,4 +244,41 @@ func TestIngestStore_PeriodFor(t *testing.T) {
 	assert.Equal(t, nov, before.Period.Start)
 	assert.Equal(t, split.Start, before.Period.End, "the monthly part ends where the split starts")
 	assert.Equal(t, domain.PeriodClosing, before.Status)
+}
+
+// A close in flight holds the period FOR UPDATE; ingest must wait for it and
+// then see `closed`, store the record late and move no counter. Reading the
+// period without a lock let ingest count into a period after its close
+// committed, so the tokens were in no period_totals revision and no re-close.
+func TestIngest_WaitsForCloseInFlight(t *testing.T) {
+	d := newDB(t)
+	ctx := context.Background()
+	at := time.Now().UTC()
+	tenant := newTenant()
+	start := domain.MonthStart(at)
+	seedTenant(t, ctx, d, tenant, start)
+	require.NoError(t, exec(ctx, d.system, `UPDATE usage_periods SET status = 'closing' WHERE tenant_id = $1`, tenant))
+
+	locked := make(chan struct{})
+	closerDone := make(chan error, 1)
+	go func() {
+		closerDone <- d.system.WithTx(ctx, pgcommon.TxOptions{}, func(ctx context.Context, tx pgcommon.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM usage_periods WHERE tenant_id = $1 FOR UPDATE`, tenant); err != nil {
+				return err
+			}
+			close(locked)
+			time.Sleep(700 * time.Millisecond) // the close computes its totals
+			_, err := tx.Exec(ctx, `UPDATE usage_periods SET status = 'closed' WHERE tenant_id = $1`, tenant)
+			return err
+		})
+	}()
+	<-locked
+
+	res, err := ingestService(t, d, at).IngestBatch(ctx, []domain.UsageRecord{usage(tenant, at.Add(-time.Minute), 10, domain.PayerTenant)})
+	require.NoError(t, err)
+	require.NoError(t, <-closerDone)
+	assert.Equal(t, 1, res.Late, "the record is late once the close committed")
+	assert.Equal(t, int64(1), queryInt(t, ctx, d.system, `SELECT count(*) FROM usage_events WHERE tenant_id = $1 AND late`, tenant))
+	assert.Zero(t, queryInt(t, ctx, d.system, `SELECT count(*) FROM usage_counters WHERE tenant_id = $1`, tenant),
+		"no counter moves in a closed period")
 }
