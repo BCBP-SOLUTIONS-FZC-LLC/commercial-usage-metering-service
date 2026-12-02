@@ -33,7 +33,7 @@ It **never enforces** (USG-INV-1), **never computes a limit** (USG-INV-2), **nev
 ```bash
 make setup          # .env from .env-example; install git hooks
 make docker-up      # Postgres (5437) + PgBouncer (5436) + Valkey (6385) + floci (4571)
-make migrate        # apply migrations (DATABASE_MIGRATE_URL, usage_migrate)
+make migrate        # apply migrations (MIGRATION_DATABASE_URL, usage_migrate)
 make run            # api on :8080 (HTTP_PORT), metrics on :9090 (needs docker-up: floci consumer queues)
 make run-ingest     # ingest (needs docker-up: floci gateway-usage-q)
 make run-worker     # worker (leader-elected; FEATURE_LIMIT_RENDER off by default)

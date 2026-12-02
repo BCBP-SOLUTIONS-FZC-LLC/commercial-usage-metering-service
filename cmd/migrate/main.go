@@ -35,7 +35,7 @@ func run() int {
 	}
 	dsn := postgres.MigrateDSNFromEnv()
 	if dsn == "" {
-		log.Error("DATABASE_MIGRATE_URL is not set", nil)
+		log.Error("MIGRATION_DATABASE_URL is not set", nil)
 		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), migrateTimeout)

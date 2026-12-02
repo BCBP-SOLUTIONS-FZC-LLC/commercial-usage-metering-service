@@ -69,6 +69,10 @@ func markUnavailable(err error) error {
 	if err == nil || errors.Is(err, domain.ErrDBUnavailable) {
 		return err
 	}
+	// TODO(pgcommon): replace the pgconn.ConnectError check with
+	// pgcommon.IsConnectError() once platform-pgcommon exposes it (Entitlements'
+	// isDBUnavailable carries the same TODO, so its transport failures are not
+	// classified at all). Dial and TLS errors carry no SQLSTATE.
 	var connErr *pgconn.ConnectError
 	var netErr net.Error
 	if pgcommon.IsConnectionException(err) || errors.As(err, &connErr) || errors.As(err, &netErr) {

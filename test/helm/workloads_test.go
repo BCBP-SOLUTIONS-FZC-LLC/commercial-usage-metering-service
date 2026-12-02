@@ -112,7 +112,7 @@ func TestSecretsPerProcess(t *testing.T) {
 		t.Errorf("jobs secrets: got %v, want %v", jobSecret, w)
 	}
 	_, mig := envOf(containers(podTemplate(find(docs, "Job", serviceName+"-migrate")))[0])
-	if !reflect.DeepEqual(mig, map[string][]string{serviceName + "-migrate": {"DATABASE_MIGRATE_URL"}}) {
+	if !reflect.DeepEqual(mig, map[string][]string{serviceName + "-migrate": {"MIGRATION_DATABASE_URL"}}) {
 		t.Errorf("migrate secrets: %v", mig)
 	}
 

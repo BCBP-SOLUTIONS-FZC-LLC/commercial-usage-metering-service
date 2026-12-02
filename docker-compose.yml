@@ -23,7 +23,7 @@ services:
       METRICS_PORT: "9090"
       DATABASE_URL: postgres://usage_app:devpassword@pgbouncer:5432/usage?sslmode=disable
       DATABASE_SYSTEM_URL: postgres://usage_system:devpassword@postgres:5432/usage?sslmode=disable
-      DATABASE_MIGRATE_URL: postgres://usage_migrate:devpassword@postgres:5432/usage?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://usage_migrate:devpassword@postgres:5432/usage?sslmode=disable
       VALKEY_URL: valkey:6379
       AWS_REGION: ap-south-1
       AWS_ACCESS_KEY_ID: test

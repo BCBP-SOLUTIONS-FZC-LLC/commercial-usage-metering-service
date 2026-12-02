@@ -24,7 +24,7 @@ import (
 const (
 	EnvAppDSN              = "DATABASE_URL"
 	EnvSystemDSN           = "DATABASE_SYSTEM_URL"
-	EnvMigrateDSN          = "DATABASE_MIGRATE_URL"
+	EnvMigrateDSN          = "MIGRATION_DATABASE_URL"
 	EnvStatementTimeout    = "PG_STATEMENT_TIMEOUT"
 	EnvJobStatementTimeout = "PG_JOB_STATEMENT_TIMEOUT"
 

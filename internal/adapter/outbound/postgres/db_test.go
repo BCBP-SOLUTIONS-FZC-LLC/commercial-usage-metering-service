@@ -113,6 +113,13 @@ func TestMigrateDSNFromEnv(t *testing.T) {
 	assert.Equal(t, "postgres://m", MigrateDSNFromEnv())
 }
 
+// pgcommon.MigrationDSNFromEnv falls back to the app DSN; migrations must not.
+func TestMigrateDSNFromEnv_NoFallbackToAppDSN(t *testing.T) {
+	t.Setenv(EnvMigrateDSN, "")
+	t.Setenv(EnvAppDSN, "postgres://app")
+	assert.Empty(t, MigrateDSNFromEnv())
+}
+
 func TestMigrateSchema_NeedsDSN(t *testing.T) {
 	assert.ErrorIs(t, MigrateSchema(context.Background(), "", nil), ErrNoDSN)
 }

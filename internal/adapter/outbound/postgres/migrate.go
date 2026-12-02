@@ -13,15 +13,26 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/inbox"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/outbox"
 	pgmigrate "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/migrate"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 )
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
-// MigrateDSNFromEnv returns DATABASE_MIGRATE_URL: the usage_migrate role,
+// MigrateDSNFromEnv returns MIGRATION_DATABASE_URL, the name every platform
+// service uses (pgcommon.MigrationDSNFromEnv): the usage_migrate role,
 // directly on Postgres. Migrations take a session advisory lock, which
 // PgBouncer transaction pooling breaks.
-func MigrateDSNFromEnv() string { return strings.TrimSpace(os.Getenv(EnvMigrateDSN)) }
+//
+// pgcommon falls back to the application DSN when the variable is unset; that
+// would run DDL as usage_app over PgBouncer, so an unset variable returns ""
+// (ErrNoDSN) here instead.
+func MigrateDSNFromEnv() string {
+	if strings.TrimSpace(os.Getenv(EnvMigrateDSN)) == "" {
+		return ""
+	}
+	return strings.TrimSpace(pgcommon.MigrationDSNFromEnv())
+}
 
 // MigrateSchema brings the database to this build's schema (LLD §4.4):
 //  1. the platform libraries' tables, each under its own migrations table:

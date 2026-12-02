@@ -129,7 +129,7 @@ help:
 	@echo "  make run-ingest          - run the ingest process locally (ports 8081/9091)"
 	@echo "  make run-worker          - run the worker locally (ports 8082/9092)"
 	@echo "  make run-job JOB=<name>  - run one CronJob (period-close, period-close-catchup, late-usage-reclose, trial-usage-report, partition-maintenance, outbox-prune, processed-events-prune)"
-	@echo "  make migrate             - apply migrations to DATABASE_MIGRATE_URL"
+	@echo "  make migrate             - apply migrations to MIGRATION_DATABASE_URL"
 	@echo "  make build               - compile server, migrate, ingest, worker and jobs to bin/"
 	@echo "  make cover               - coverage HTML report"
 	@echo "  make cover-func          - coverage summary by function"
@@ -366,7 +366,7 @@ run-ingest:
 	bash -c 'set -a && source .env && set +a && HTTP_PORT=8081 METRICS_PORT=9091 BUILD_VERSION=$(BUILD_VERSION) $(GO) run ./cmd/ingest'
 
 # migrate: apply the library schemas and domain migrations to the database in
-# DATABASE_MIGRATE_URL (usage_migrate, direct Postgres; see .env-example).
+# MIGRATION_DATABASE_URL (usage_migrate, direct Postgres; see .env-example).
 .PHONY: migrate
 migrate:
 	bash -c 'set -a && source .env && set +a && $(GO) run ./cmd/migrate'
