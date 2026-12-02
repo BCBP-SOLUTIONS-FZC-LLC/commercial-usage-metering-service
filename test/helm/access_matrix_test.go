@@ -103,7 +103,7 @@ func TestAuthorizationPolicy_MeshScrape(t *testing.T) {
 	api := find(render(t, "values-prod.yaml", "--set", "metrics.scrapeMode=mesh"), "AuthorizationPolicy", serviceName+"-api")
 	found := false
 	for _, r := range rules(t, api) {
-		if strings.Contains(r, `"Namespaces":"monitoring"`) && strings.Contains(r, `"Ports":"9090"`) {
+		if strings.Contains(r, `"Namespaces":"observability"`) && strings.Contains(r, `"Ports":"9090"`) {
 			found = true
 		}
 	}
@@ -173,7 +173,7 @@ func TestNetworkPolicy_Ingress(t *testing.T) {
 		ns("envoy-gateway-system") + " 8080",
 		`{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"commercial"}},"podSelector":{"matchExpressions":[{"key":"app.kubernetes.io/name","operator":"In","values":["commercial-entitlements","commercial-entitlements-reconciler"]}]}} 8080`,
 		`{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"billing"}},"podSelector":{"matchLabels":{"app.kubernetes.io/name":"commercial-billing"}}} 8080`,
-		ns("monitoring") + " 9090",
+		ns("observability") + " 9090",
 	}
 	sort.Strings(wantAPI)
 	if got := peers(api, "from"); !reflect.DeepEqual(got, wantAPI) {
@@ -181,7 +181,7 @@ func TestNetworkPolicy_Ingress(t *testing.T) {
 	}
 	for _, c := range []string{"ingest", "worker"} {
 		in := list(dig(find(docs, "NetworkPolicy", serviceName+"-"+c), "spec"), "ingress")
-		if got, w := peers(in, "from"), []string{ns("monitoring") + " 9090"}; !reflect.DeepEqual(got, w) {
+		if got, w := peers(in, "from"), []string{ns("observability") + " 9090"}; !reflect.DeepEqual(got, w) {
 			t.Errorf("%s ingress: got %v, want metrics only", c, got)
 		}
 	}

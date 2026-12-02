@@ -180,7 +180,7 @@ migrate:
 networkPolicy:
   enabled: true
   gatewayNamespace: envoy-gateway-system   # D-H2, see istio.gatewayPrincipal
-  scrapeNamespace: monitoring   # the cluster namespace Prometheus scrapes /metrics from
+  scrapeNamespace: observability   # the namespace Prometheus scrapes /metrics from
   observabilityNamespace: observability    # OTel collector (4317), Pushgateway (9091)
   istioNamespace: istio-system             # istiod (15012)
   entitlementsNamespace: commercial
