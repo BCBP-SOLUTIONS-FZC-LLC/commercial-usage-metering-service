@@ -17,6 +17,12 @@ This service has never been deployed to any environment: there is no released ve
 - **platform-gincommon gaps (reported, not worked around).** Error responses never carry `tenantId` (gincommon takes it only from its verified `RequestContext`, and this service reads `x-tenant-id` itself); the `swag` spec is Swagger 2.0 and cannot take gincommon's OpenAPI 3 `problem.OpenAPIComponents()`, so error responses are not yet in the spec; there is no Pushgateway helper, so `metrics/push.go` keeps the one direct `client_golang` use.
 - **Not run:** `scripts/init-floci.sh` was changed for the `gateway-events` topic and the filter but not run against floci.
 
+### Changed (2026-12-02 — the Makefile is documented and complete; Glue schema targets)
+
+- **Header and per-target comments.** The Makefile opens with its purpose and the variables you may override (`JOB`, `TEST_POSTGRES_PARALLEL`, `COVERAGE_THRESHOLD`, `GO_PRIVATE_TOKEN`, `SCHEMA_GOV_IMAGE`, `GLUE_REGISTRY`, …), and every target says what it does, what it needs and which gate it belongs to.
+- **`make help` is grouped and complete** (Setup, Quality gates, Tests, Run locally, Build/image/chart, Contracts and docs, Housekeeping). It was missing `test-e2e`, `test-helm`, `helm-access-check`, `coverage-gate` and `docker-build`, said `helm-check` renders three value combinations (it renders the base and the dev, staging and prod overlays) and still described the schema registration targets as coming in phase P3.
+- **`make schema-register` and `make schema-verify`** (`scripts/glue-schemas.sh`): register the four produced events' schemas in the Glue registry (create or add a version, floci or real AWS), and check that each resolves to an `AVAILABLE` version, which is what the api's codec requires at start. Run `schema-verify` against an environment before deploying to it (LLD rev 0.6 B-70). The script's flow is tested with a stub `aws` CLI only; it has not run against floci or AWS (no `aws` CLI here, and port 4571 was in use).
+
 ### Added (2026-12-02 — the AI team's forwarder message is a test fixture, #12)
 
 - **`TestForwarderMessage_IsAccepted`** runs the message captured from the AI team's raw-delivery queue (`internal/adapter/inbound/feed/testdata/forwarder_message.json`) through `events.Envelope` parsing, `DecodeEnvelope`, the ingest policy and the batch handler, and checks the envelope id is a UUID. It confirms the top-level `correlation_id` (a known platform-events envelope field) and `usage_reported` in `data` are accepted.

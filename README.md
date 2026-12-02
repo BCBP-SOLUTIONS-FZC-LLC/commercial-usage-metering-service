@@ -278,6 +278,9 @@ make metrics-registry            # regenerate docs/observability/metric-registry
 make arch-lint                   # go-arch-lint
 make swag                        # regenerate docs/swagger/ (commit it)
 make extract-schemas             # event schemas from api/asyncapi.yaml
+make schema-register             # register the produced schemas in the Glue registry (floci or AWS)
+make schema-verify               # check each resolves to an AVAILABLE version (before a deploy)
+make help                        # every target, grouped
 ```
 
 ### Running a single test

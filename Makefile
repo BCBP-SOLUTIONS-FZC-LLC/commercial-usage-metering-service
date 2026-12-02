@@ -1,3 +1,23 @@
+# =============================================================================
+# commercial-usage-metering: developer and CI entry points.
+#
+# Run `make help` for the list. Everything CI runs is a target here (`make ci`
+# mirrors the quality and test gates), so a green `make ci` locally is the same
+# bar as the pipeline.
+#
+# Variables you may override on the command line or in .env:
+#   JOB=<name>                  run-job: which CronJob to run
+#   TEST_POSTGRES_PARALLEL=N    concurrent testcontainers Postgres instances (default 4)
+#   COVERAGE_THRESHOLD=N        coverage-gate percentage (default 95)
+#   GO_PRIVATE_TOKEN            docker-build / trivy: private module access (else `gh auth token`)
+#   TRIVY_IMAGE                 trivy: the local image tag it builds and scans
+#   SCHEMA_GOV_IMAGE            platform-schemagov image for extract/validate/diff
+#   GLUE_REGISTRY, AWS_ENDPOINT_URL   schema-register / schema-verify (floci or real AWS)
+#   CURRENT, PROPOSED, SCHEMA_NAME    schema-diff inputs
+#
+# Targets prefixed with `_` are internal building blocks of test-ci and race.
+# =============================================================================
+
 # -----------------------------
 # CONFIG
 # -----------------------------
@@ -110,62 +130,86 @@ pin-base-images:
 
 .PHONY: help
 help:
-	@echo "Available commands:"
-	@echo "  make setup               - copy .env-example to .env if missing; install .githooks/pre-commit + pre-push"
-	@echo "  make tidy                - go mod tidy"
-	@echo "  make fmt                 - go fmt ./..."
-	@echo "  make fmt-check           - verify gofmt formatting (mirrors CI)"
-	@echo "  make vet                 - go vet (default build + every test build tag)"
-	@echo "  make lint                - run golangci-lint (default build + every test build tag)"
-	@echo "  make arch-lint           - run go-arch-lint against .go-arch-lint.yml"
-	@echo "  make test                - unit + postgres + integration tests (requires Docker)"
-	@echo "  make test-ci             - test with race detector + coverage (used in CI)"
-	@echo "  make test-unit           - unit tests only (no Docker required)"
-	@echo "  make test-postgres       - Postgres + RLS integration tests (requires Docker)"
-	@echo "  make test-integration    - cross-layer integration tests"
-	@echo "  make test-smoke          - CI-only image gate: startup-check"
-	@echo "  make race                - all tests with -race flag"
-	@echo "  make run                 - run the server locally (go run)"
-	@echo "  make run-ingest          - run the ingest process locally (ports 8081/9091)"
-	@echo "  make run-worker          - run the worker locally (ports 8082/9092)"
-	@echo "  make run-job JOB=<name>  - run one CronJob (period-close, period-close-catchup, late-usage-reclose, trial-usage-report, partition-maintenance, outbox-prune, processed-events-prune)"
-	@echo "  make migrate             - apply migrations to MIGRATION_DATABASE_URL"
-	@echo "  make build               - compile server, migrate, ingest, worker and jobs to bin/"
-	@echo "  make cover               - coverage HTML report"
-	@echo "  make cover-func          - coverage summary by function"
-	@echo "  make ci                  - tidy + fmt-check + vet + lint + arch-lint + check-metrics + invariant-checks + test-ci + coverage-gate + build"
-	@echo "  make helm-check          - helm lint + template (3 value combos) + kubeconform"
-	@echo "  make docker-up           - start local infra: postgres + pgbouncer + valkey + floci"
-	@echo "  make docker-down         - stop local containers"
-	@echo "  make mod-verify          - go mod verify"
-	@echo "  make vuln-check          - govulncheck on internal + cmd"
-	@echo "  make trivy               - build the image and Trivy-scan it like CI (CRITICAL/HIGH/UNKNOWN, fixed only)"
-	@echo "  make check-metrics       - validate metric names, labels, suffixes, and tier compliance"
-	@echo "  make metrics-lint        - metric naming + registry lint (.github/scripts/metricslint.sh)"
-	@echo "  make metrics-registry    - regenerate docs/observability/metric-registry.md"
-	@echo "  make extract-schemas     - derive internal/adapter/outbound/eventbus/schemas/*.json from api/asyncapi.yaml"
-	@echo "  make swag                - regenerate docs/swagger/ from handler annotations"
-	@echo "  make swag-check          - fail if Swagger regeneration would change docs/swagger/ (CI drift gate)"
-	@echo "  make install-hooks       - install .githooks/pre-commit + pre-push into .git/hooks"
-	@echo "  make godoc               - serve local godoc/pkgsite at http://localhost:6060"
-	@echo "  make pin-base-images     - fetch + pin SHA digests for Dockerfile base images"
-	@echo "  make clean               - remove build artefacts"
+	@echo "commercial-usage-metering: make targets"
 	@echo ""
-	@echo "Schema governance (platform-schemagov 0.4): schema-pull, extract-schemas, schema-validate, schema-diff"
-	@echo "  (register/verify/prune arrive with the first produced event, phase P3)"
+	@echo "Setup"
+	@echo "  make setup               - copy .env-example to .env if missing; install the git hooks"
+	@echo "  make install-hooks       - install .githooks/pre-commit + pre-push into .git/hooks"
+	@echo "  make tidy                - go mod tidy"
+	@echo "  make godoc               - serve package docs (pkgsite) at http://localhost:6060"
+	@echo ""
+	@echo "Quality gates (all part of 'make ci' unless noted)"
+	@echo "  make fmt / fmt-check     - gofmt: rewrite / verify"
+	@echo "  make vet                 - go vet (default build + every test build tag)"
+	@echo "  make lint                - golangci-lint incl. the platform-library forbidigo rules (default build + every test tag)"
+	@echo "  make arch-lint           - go-arch-lint against .go-arch-lint.yml (layers and vendor allow-lists)"
+	@echo "  make check-metrics       - metric names, labels, suffixes and tier rules (scripts/check-metrics.sh)"
+	@echo "  make invariant-checks    - source gates: RLS GUC binding, Valkey read-only, database, outbox, events platform, events bypass"
+	@echo "  make coverage-gate       - fail below 95 % total coverage (needs coverage.out from test-ci)"
+	@echo "  make metrics-lint        - metric naming, registry, alert/runbook references, inventory is current (not in ci)"
+	@echo "  make metrics-registry    - regenerate docs/observability/metric-registry.md"
+	@echo "  make mod-verify          - go mod verify (not in ci)"
+	@echo "  make vuln-check          - govulncheck on internal and cmd (not in ci)"
+	@echo "  make trivy               - build the image and Trivy-scan it like CI (also the pre-push hook)"
+	@echo ""
+	@echo "Tests"
+	@echo "  make test-unit           - unit tests, no Docker"
+	@echo "  make test-postgres       - Postgres + RLS + invariants (testcontainers; TEST_POSTGRES_PARALLEL=N)"
+	@echo "  make test-integration    - cross-service tests (the Entitlements contract test skips unless configured)"
+	@echo "  make test-e2e            - the router wired as in cmd/server (-tags=e2e)"
+	@echo "  make test-helm           - chart rules: pod identity, CD-19 access matrix, secrets, CronJobs, routes, alerts (-tags=helm)"
+	@echo "  make helm-access-check   - alias of test-helm"
+	@echo "  make test                - unit + postgres + integration, plain output (requires Docker)"
+	@echo "  make test-ci             - the same with -race and merged coverage.out (what CI runs)"
+	@echo "  make race                - alias of the race-enabled suites"
+	@echo "  make test-smoke          - CI-only: the built image is <= 200 MB and exits non-zero on missing env"
+	@echo "  make cover / cover-func  - coverage as an HTML report / per-function summary"
+	@echo ""
+	@echo "Run locally (load .env; need 'make docker-up' and 'make migrate')"
+	@echo "  make docker-up           - Postgres :5437, PgBouncer :5436, Valkey :6385, floci :4571"
+	@echo "  make docker-down         - stop the local containers"
+	@echo "  make migrate             - apply the schema as usage_migrate (MIGRATION_DATABASE_URL)"
+	@echo "  make run                 - the api on :8080 (HTTP_PORT), metrics on :9090"
+	@echo "  make run-ingest          - the feed consumer (ports 8081/9091)"
+	@echo "  make run-worker          - the worker (ports 8082/9092; one replica is active)"
+	@echo "  make run-job JOB=<name>  - one CronJob: period-close | period-close-catchup | late-usage-reclose |"
+	@echo "                             trial-usage-report | partition-maintenance | outbox-prune | processed-events-prune"
+	@echo "  make docs-serve          - run the api and print the docs URLs"
+	@echo ""
+	@echo "Build, image and chart"
+	@echo "  make build               - compile server, migrate, ingest, worker and jobs to bin/"
+	@echo "  make docker-build        - build the image locally (needs GO_PRIVATE_TOKEN)"
+	@echo "  make pin-base-images     - pin Dockerfile base images by digest (writes .docker-digests)"
+	@echo "  make helm-check          - helm lint + render (base, dev, staging, prod) + kubeconform + promtool"
+	@echo ""
+	@echo "Contracts and docs"
+	@echo "  make swag / swag-check   - regenerate / verify docs/swagger/ (commit it)"
+	@echo "  make extract-schemas     - derive internal/adapter/outbound/eventbus/schemas/*.json from api/asyncapi.yaml"
+	@echo "  make schema-validate     - extract, then validate (platform-schemagov passes)"
+	@echo "  make schema-diff         - compatibility diff: CURRENT=<file> PROPOSED=<file> [SCHEMA_NAME=<name>]"
+	@echo "  make schema-pull         - fetch the platform-schemagov image"
+	@echo "  make schema-register     - register the produced schemas in the Glue registry (floci or AWS)"
+	@echo "  make schema-verify       - check each produced schema resolves to an AVAILABLE version (run before a deploy)"
+	@echo ""
+	@echo "Housekeeping"
+	@echo "  make ci                  - tidy + fmt-check + vet + lint + arch-lint + check-metrics + invariant-checks + test-ci + coverage-gate + build"
+	@echo "  make clean               - remove bin/, .coverage/, coverage.out"
 
 # -----------------------------
 # GO BASICS
 # -----------------------------
 
+# tidy: go mod tidy. CI and the pre-commit hook fail on a go.mod/go.sum diff.
 .PHONY: tidy
 tidy:
 	$(GO) mod tidy
 
+# fmt: rewrite files with gofmt (fmt-check only verifies).
 .PHONY: fmt
 fmt:
 	@gofmt -l -w .
 
+# fmt-check: fail listing any unformatted file (mirrors CI).
 .PHONY: fmt-check
 fmt-check:
 	@unformatted=$$(gofmt -l . 2>/dev/null); \
@@ -176,15 +220,19 @@ fmt-check:
 	fi
 	@echo "gofmt: all files formatted"
 
+# mod-verify: verify the downloaded modules against go.sum.
 .PHONY: mod-verify
 mod-verify:
 	$(GO) mod verify
 
+# vet: go vet on the default build and again with every test build tag
+# (integration, e2e, helm) so tagged test files are vetted too.
 .PHONY: vet
 vet:
 	$(GO) vet ./...
 	$(GO) vet -tags=$(ALL_TEST_TAGS) ./...
 
+# vuln-check: govulncheck over production code (internal and cmd).
 .PHONY: vuln-check
 vuln-check:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@latest ./internal/... ./cmd/...
@@ -209,6 +257,8 @@ trivy:
 # LINT
 # -----------------------------
 
+# lint: golangci-lint (with the platform-library forbidigo rules in
+# .golangci.yml), on the default build and with every test build tag.
 .PHONY: lint
 lint:
 	@echo "Running linter..."
@@ -337,6 +387,8 @@ helm-access-check: test-helm
 test-smoke:
 	bash .github/scripts/smoke-tests.sh
 
+# race: the same suites as test-ci (they already run with -race); the name is
+# the one contributors expect before a PR.
 .PHONY: race
 race:
 	$(MAKE) -j3 _test-unit _test-postgres _test-integration
@@ -345,6 +397,8 @@ race:
 # RUN
 # -----------------------------
 
+# run: the api locally on HTTP_PORT (default 8080), killing a stale listener
+# first. Loads .env. Needs `make docker-up` (the consumer queues) and `make migrate`.
 .PHONY: run
 run:
 	@-lsof -ti :$${HTTP_PORT:-8080} | xargs kill -9 2>/dev/null; true
@@ -375,6 +429,8 @@ migrate:
 # BUILD
 # -----------------------------
 
+# build: compile the five commands to bin/ and check that the library packages
+# compile. The image builds the same five from one Dockerfile.
 .PHONY: build
 build:
 	@echo "Building binaries..."
@@ -391,16 +447,22 @@ build:
 # DOCKER
 # -----------------------------
 
+# docker-up: local infrastructure. Host ports are offset from the sibling
+# stacks (PgBouncer 5436, Postgres 5437, Valkey 6385, floci 4571). floci
+# creates the SNS/SQS topology and the Glue schemas (scripts/init-floci.sh).
 .PHONY: docker-up
 docker-up:
 	@echo "Starting local PostgreSQL + PgBouncer + Valkey + Floci (SNS/SQS/Glue)..."
 	docker compose up -d postgres pgbouncer valkey floci
 
+# docker-down: stop and remove the local containers (data is not kept).
 .PHONY: docker-down
 docker-down:
 	@echo "Stopping local containers..."
 	docker compose down
 
+# docker-build: build the service image locally (linux/amd64, one image for all
+# five commands). Needs GO_PRIVATE_TOKEN for the private modules.
 .PHONY: docker-build
 docker-build:
 	@test -n "$$GO_PRIVATE_TOKEN" || { echo "GO_PRIVATE_TOKEN is empty: export it or run 'gh auth login'"; exit 1; }
@@ -412,6 +474,10 @@ docker-build:
 # CI
 # -----------------------------
 
+# ci: every local gate CI runs, in order: tidy, format, vet, lint, architecture,
+# metric rules, invariant scripts, tests with -race and merged coverage, the
+# 95 % coverage gate, build. Also run `make metrics-lint`, `make helm-check` and
+# `make test-helm` when a metric, alert or the chart changed.
 .PHONY: ci
 ci: tidy fmt-check vet lint arch-lint check-metrics invariant-checks test-ci coverage-gate build
 
@@ -421,7 +487,9 @@ ci: tidy fmt-check vet lint arch-lint check-metrics invariant-checks test-ci cov
 coverage-gate:
 	@GITHUB_OUTPUT=/dev/null bash .github/scripts/coverage-gate.sh
 
-# helm-check: lint, render 3 values combos, and kubeconform-validate the chart.
+# helm-check: lint the chart, render it with the base values and the dev,
+# staging and prod overlays (staging and prod with the pipeline values on top),
+# kubeconform-validate each render, and promtool-check the alert rules.
 # Mirrors what validate-quality.yml runs in CI.
 .PHONY: helm-check
 helm-check:
@@ -431,10 +499,12 @@ helm-check:
 # COVERAGE
 # -----------------------------
 
+# cover: HTML coverage report from the merged coverage.out (runs test-ci first).
 .PHONY: cover
 cover: test-ci
 	$(GO) tool cover -html=coverage.out
 
+# cover-func: per-function coverage in the terminal (runs test-ci first).
 .PHONY: cover-func
 cover-func: test-ci
 	$(GO) tool cover -func=coverage.out
@@ -443,10 +513,14 @@ cover-func: test-ci
 # SCHEMA GOVERNANCE
 # -----------------------------
 
+# schema-pull: fetch the platform-schemagov image (published linux/amd64 only).
 .PHONY: schema-pull
 schema-pull:
 	docker pull --platform "$(SCHEMA_GOV_PLATFORM)" "$(SCHEMA_GOV_IMAGE)"
 
+# extract-schemas: derive the JSON Schema files for the events this service
+# produces and consumes from api/asyncapi.yaml. Commit the result; the codec
+# validates against these at enqueue time.
 .PHONY: extract-schemas
 extract-schemas:
 	@echo "Extracting event schemas from api/asyncapi.yaml..."
@@ -457,6 +531,8 @@ extract-schemas:
 	  --schema-dir internal/adapter/outbound/eventbus/schemas
 	@echo "Done. Run 'git add internal/adapter/outbound/eventbus/schemas/' to stage."
 
+# schema-validate: extract, then run schema-gov's validation passes (JSON syntax,
+# draft meta-schema, enum semantics, coverage of every event).
 .PHONY: schema-validate
 schema-validate: extract-schemas
 	docker run --rm --platform "$(SCHEMA_GOV_PLATFORM)" \
@@ -465,6 +541,8 @@ schema-validate: extract-schemas
 	  --asyncapi   api/asyncapi.yaml \
 	  --schema-dir internal/adapter/outbound/eventbus/schemas
 
+# schema-diff: backward-compatibility diff of one schema, e.g.
+#   make schema-diff CURRENT=old.json PROPOSED=new.json [SCHEMA_NAME=TenantQuotaWarning]
 .PHONY: schema-diff
 schema-diff:
 	@test -n "$(CURRENT)" && test -n "$(PROPOSED)" || { \
@@ -478,6 +556,22 @@ schema-diff:
 	  --proposed    "$(PROPOSED)" \
 	  --schema-name "$(or $(SCHEMA_NAME),$(notdir $(basename $(PROPOSED))))"
 
+# schema-register: register the produced events' schemas in the Glue registry
+# (scripts/glue-schemas.sh): create each schema or add a version. `make
+# docker-up` already does this in floci; use it after a schema change without
+# recreating the containers, or against real AWS (no AWS_ENDPOINT_URL, real
+# credentials). Needs the aws CLI and python3.
+.PHONY: schema-register
+schema-register:
+	bash scripts/glue-schemas.sh register
+
+# schema-verify: check that each produced schema's current definition resolves
+# to an AVAILABLE version in the registry. This is what the api's codec does at
+# start, so run it against an environment before deploying to it (LLD rev 0.6 B-70).
+.PHONY: schema-verify
+schema-verify:
+	bash scripts/glue-schemas.sh verify
+
 # -----------------------------
 # CLEAN
 # -----------------------------
@@ -485,6 +579,7 @@ schema-diff:
 .coverage:
 	@mkdir -p .coverage
 
+# clean: remove build and coverage artefacts.
 .PHONY: clean
 clean:
 	rm -rf bin .coverage
@@ -497,6 +592,8 @@ clean:
 # AsyncAPI (api/asyncapi.yaml, from P3) is hand-maintained; event schemas are
 # extracted from it (make extract-schemas).
 
+# swag: regenerate docs/swagger/ from the handler annotations; commit the result
+# (swag-check and the pre-commit hook fail on drift).
 .PHONY: swag
 swag:
 	@echo "Generating Swagger docs..."
@@ -509,10 +606,12 @@ swag:
 	@python3 scripts/patch-swagger-extensions.py
 	@echo "Swagger docs written to docs/swagger/"
 
+# swag-check: fail if regenerating the Swagger docs would change docs/swagger/.
 .PHONY: swag-check
 swag-check:
 	bash .github/scripts/check-swagger-stale.sh
 
+# docs-serve: run the api and print the docs URLs (Swagger UI; /asyncapi).
 .PHONY: docs-serve
 docs-serve: run
 	@echo "Docs available at:"
