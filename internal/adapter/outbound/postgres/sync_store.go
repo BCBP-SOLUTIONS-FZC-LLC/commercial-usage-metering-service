@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
@@ -81,7 +80,7 @@ func (SyncStore) LockTenantForSync(ctx context.Context, tenantID string) (port.T
 	var state string
 	err = tx.QueryRow(ctx, `SELECT state::text, entitlement_version FROM tenant_metering WHERE tenant_id = $1 FOR UPDATE`,
 		tenantID).Scan(&state, &t.EntitlementVersion)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return t, nil
 	}
 	if err != nil {
@@ -212,7 +211,7 @@ func (SyncStore) Counters(ctx context.Context, tenantID string, periodStart time
 const syncCols = `s.tenant_id::text, s.target::text, s.desired_version, s.desired_value, s.desired_hash, s.desired_at,
 	s.acked_version, s.acked_hash, s.acked_at, s.observed_value, s.observed_at, s.mismatch_since, s.frozen, s.attempts`
 
-func scanSyncRows(rows pgx.Rows, err error) ([]port.SyncRow, error) {
+func scanSyncRows(rows pgcommon.Rows, err error) ([]port.SyncRow, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +456,7 @@ func (SyncStore) RestoreCandidates(ctx context.Context, now time.Time, limit int
 		}
 		ref, err := findPeriod(ctx, tx, c.Key.TenantID, now)
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
+		case errors.Is(err, pgcommon.ErrNoRows):
 			c.Current = port.Period{Period: domain.MonthlyPeriodFor(now), Status: domain.PeriodOpen}
 		case err != nil:
 			return nil, err
@@ -695,7 +694,7 @@ func (SyncStore) Gauges(ctx context.Context, now time.Time, overdueAfter time.Du
 	return g, nil
 }
 
-func scanStrings(rows pgx.Rows, err error) ([]string, error) {
+func scanStrings(rows pgcommon.Rows, err error) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}

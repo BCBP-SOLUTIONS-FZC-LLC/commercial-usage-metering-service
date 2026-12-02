@@ -9,6 +9,7 @@ import (
 
 	apispec "github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/api"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
@@ -97,7 +98,7 @@ func healthHandler(checks map[string]Pinger) gin.HandlerFunc {
 				continue
 			}
 			if err := p.Health(ctx); err != nil {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy", "check": name})
+				gincommon.AbortWithProblem(c, problem.NewServiceUnavailableError("readiness check failed: "+name))
 				return
 			}
 		}
@@ -109,7 +110,7 @@ func registerDocsRoutes(engine *gin.Engine, docs DocsConfig) {
 	swagger := ginSwagger.WrapHandler(swaggerFiles.Handler)
 	engine.GET("/swagger/*any", func(c *gin.Context) {
 		if docs.AuthToken != "" && c.GetHeader("Authorization") != "Bearer "+docs.AuthToken {
-			c.Status(http.StatusUnauthorized)
+			gincommon.AbortWithProblem(c, problem.NewUnauthorizedError("a valid docs token is required"))
 			return
 		}
 		swagger(c)

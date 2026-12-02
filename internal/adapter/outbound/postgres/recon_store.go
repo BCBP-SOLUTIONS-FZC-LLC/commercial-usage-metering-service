@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
@@ -35,7 +34,7 @@ func (ReconStore) StartRun(ctx context.Context, r port.NewReconRun) (string, err
 		   OR (reconciliation_runs.status = 'running' AND reconciliation_runs.started_at < now() - $8::bigint * interval '1 millisecond')
 		RETURNING run_id::text`,
 		r.RunID, r.Month, r.Provider, r.SourceRef, r.SourceKind, r.RequestedBy, r.Reason, staleMillis(r.StaleAfter)).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return "", domain.ErrRunExists
 	}
 	return id, err
@@ -133,7 +132,7 @@ func (ReconStore) Run(ctx context.Context, runID string) (domain.ReconRun, error
 			delta_tokens, delta_pct::float8, requested_by::text, reason, started_at, completed_at, last_error
 		FROM reconciliation_runs WHERE run_id = $1`, runID).Scan(&r.RunID, &month, &r.Provider, &r.SourceKind, &r.SourceRef,
 		&r.Status, &in, &prov, &delta, &pct, &r.RequestedBy, &r.Reason, &r.StartedAt, &r.CompletedAt, &r.Error)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return r, domain.ErrRunNotFound
 	}
 	if err != nil {
@@ -301,7 +300,7 @@ func (TrialReportStore) Report(ctx context.Context, month time.Time) (domain.Tri
 	var rows, th string
 	err = tx.QueryRow(ctx, `SELECT month, generated_at, rows::text, thresholds::text, job_run_id::text
 		FROM trial_usage_reports WHERE month = $1::date`, month).Scan(&m, &r.GeneratedAt, &rows, &th, &r.JobRunID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return r, domain.ErrReportMissing
 	}
 	if err != nil {

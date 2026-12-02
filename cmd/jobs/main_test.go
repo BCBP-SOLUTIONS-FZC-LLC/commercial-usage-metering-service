@@ -49,14 +49,14 @@ func TestAPICountSource(t *testing.T) {
 // §8.6 step 2: no queue URL, no wait (ingest_complete false).
 func TestQueueWatermark(t *testing.T) {
 	t.Setenv("GATEWAY_USAGE_QUEUE_URL", "")
-	w, err := queueWatermark(context.Background())
+	w, err := queueWatermark()
 	require.NoError(t, err)
 	assert.Nil(t, w)
 	t.Setenv("GATEWAY_USAGE_QUEUE_URL", "http://localhost:1/000000000000/gateway-usage-q")
 	t.Setenv("AWS_ENDPOINT_URL", "http://localhost:1")
 	t.Setenv("AWS_ACCESS_KEY_ID", "test")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
-	w, err = queueWatermark(context.Background())
+	w, err = queueWatermark()
 	require.NoError(t, err)
 	require.NotNil(t, w)
 	ctx, cancel := context.WithCancel(context.Background())

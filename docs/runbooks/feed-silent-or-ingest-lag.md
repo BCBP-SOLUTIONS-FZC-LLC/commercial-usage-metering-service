@@ -11,7 +11,7 @@ The AI team owns the usage feed (CD-11): their forwarder publishes Gateway trace
 
 Note: `UsageMeteringDLQNotEmpty` covers the envelope consumers' queues (api, `SQS_QUEUE_DEPTH_INTERVAL`). The `gateway-usage-q` DLQ is not sampled yet (B-68): check it in the SQS console or with `aws sqs get-queue-attributes`.
 
-Note: `UsageMeteringFeedSilent` renders only once `prometheusRule.gatewayTrafficExpr` names the AI team's Gateway traffic metric.
+Note: `UsageMeteringFeedSilent` renders only once `prometheusRule.gatewayTrafficExpr` names the AI team's Gateway traffic metric (`gen_ai_server_request_duration_seconds`, `_count`; see `values.yaml`). It stays unset in an environment where Prometheus does not yet scrape the Gateway's admin `/metrics`.
 
 ## Content in the feed
 

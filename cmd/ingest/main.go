@@ -16,10 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/gin-gonic/gin"
 
+	eventcfg "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/config"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
@@ -99,7 +98,7 @@ func run() error {
 	ctx := context.Background()
 
 	openCtx, cancelOpen := context.WithTimeout(ctx, 15*time.Second)
-	pool, err := syspool.New(openCtx, postgres.StatementTimeout(postgres.EnvStatementTimeout, 5*time.Second), log)
+	pool, err := syspool.New(openCtx, postgres.EnvStatementTimeout, 5*time.Second, log)
 	cancelOpen()
 	if err != nil {
 		return fmt.Errorf("open system pool: %w", err)
@@ -117,42 +116,68 @@ func run() error {
 			QuotaEvents: envx.Bool("FEATURE_QUOTA_EVENTS", true),
 		})
 
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(envx.String("AWS_REGION", "ap-south-1")))
-	if err != nil {
-		return fmt.Errorf("load AWS config: %w", err)
+	// The consumer, its DLQ forwarding, the inbox and the queue probe are
+	// platform-events': it builds its own SQS clients from the region and
+	// endpoint, so this binary does not import the SQS SDK.
+	sqsEnv := eventcfg.LoadSQS()
+	eventcfg.LogWarningsTo(log, sqsEnv.Warnings)
+	sqsEnv.QueueURL = strings.TrimSpace(os.Getenv("GATEWAY_USAGE_QUEUE_URL"))
+	if sqsEnv.MaxReceiveCount == 0 {
+		sqsEnv.MaxReceiveCount = envx.Int("SQS_MAX_RECEIVE_COUNT", 4)
 	}
-	var sqsOpts []func(*sqs.Options)
-	if ep := os.Getenv("AWS_ENDPOINT_URL"); ep != "" {
-		sqsOpts = append(sqsOpts, func(o *sqs.Options) { o.BaseEndpoint = &ep })
+	sqsEnv.Concurrency = envx.Int("INGEST_WORKERS", 2)
+	// The feed's earlier defaults, kept: region ap-south-1 and a 60 s
+	// visibility window for a batch in flight.
+	if os.Getenv("AWS_REGION") == "" && os.Getenv("AWS_DEFAULT_REGION") == "" {
+		sqsEnv.Region = "ap-south-1"
 	}
-	sqsClient := sqs.NewFromConfig(awsCfg, sqsOpts...)
-	dlq, err := events.NewSQSDLQPublisherWithClient(events.DLQConfig{ConsumerName: cfg.ServiceName + "-ingest", Logger: log}, sqsClient)
+	if os.Getenv("SQS_VISIBILITY_TIMEOUT") == "" {
+		sqsEnv.VisibilityTimeout = 60 * time.Second
+	}
+	sqsCfg := eventcfg.SQSConfigFromEnv(sqsEnv, log)
+	queueURL := sqsCfg.QueueURL
+	dlq, err := events.NewSQSDLQPublisher(events.DLQConfig{
+		Region: sqsCfg.Region, EndpointURL: sqsCfg.EndpointURL, ConsumerName: cfg.ServiceName + "-ingest", Logger: log,
+	})
 	if err != nil {
 		return fmt.Errorf("DLQ publisher: %w", err)
 	}
-	queueURL := os.Getenv("GATEWAY_USAGE_QUEUE_URL")
 	if _, err := dlq.ResolveDLQ(ctx, queueURL); err != nil {
 		return fmt.Errorf("gateway-usage-q has no usable DLQ (RedrivePolicy): %w", err)
+	}
+	inspector, err := events.NewQueueInspector(events.QueueInspectorConfig{Region: sqsCfg.Region, EndpointURL: sqsCfg.EndpointURL})
+	if err != nil {
+		return fmt.Errorf("queue inspector: %w", err)
+	}
+	inbox, err := postgres.NewIdempotencyRepository(pool, feed.Queue)
+	if err != nil {
+		return err
 	}
 
 	host, _ := os.Hostname()
 	obs := &progressObserver{Observer: metrics.Ingest{}, tx: postgres.NewTxRunner(pool), store: postgres.IngestProgressStore{},
 		consumer: envx.String("HOSTNAME", host), every: 5 * time.Second, now: time.Now}
-	consumer := feed.NewConsumer(feed.Config{
-		QueueURL: queueURL,
-		Workers:  envx.Int("INGEST_WORKERS", 2),
+	handler := feed.NewHandler(feed.Config{
 		Policy: domain.IngestPolicy{
 			MaxFutureSkew: envx.Duration("MAX_FUTURE_SKEW", 300*time.Second),
 			RequirePayer:  envx.Bool("INGEST_REQUIRE_PAYER", false),
 			TaskClassMap:  taskClasses,
 		},
-	}, sqsClient, dlq, ingest, obs, log)
+	}, inbox, ingest, obs, log)
+	opts := append(eventcfg.SQSConsumerOptions(sqsEnv),
+		events.WithConsumerCodec(events.GlueDecodeCodec{}),
+		events.WithDLQForwarding(dlq),
+		events.WithPollObserver(handler.PollObserver))
+	consumer, err := events.NewSQSBatchConsumer(sqsCfg, handler.HandleBatch, opts...)
+	if err != nil {
+		return fmt.Errorf("usage-feed consumer: %w", err)
+	}
 
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig: cfg,
 		Readiness: map[string]httpadapter.Pinger{
 			"postgres": postgres.Pinger{Pool: pool},
-			"sqs":      httpadapter.PingerFunc(consumer.Health),
+			"sqs":      httpadapter.PingerFunc(func(ctx context.Context) error { return inspector.Health(ctx, queueURL) }),
 		},
 	})
 	srv := &http.Server{Addr: ":" + envx.String("HTTP_PORT", "8080"), Handler: router.Handler(), ReadHeaderTimeout: 5 * time.Second}
@@ -167,14 +192,18 @@ func run() error {
 		}()
 	}
 
-	consumer.Start(ctx)
+	go func() {
+		if err := consumer.Start(ctx); err != nil {
+			log.Error("usage-feed consumer stopped", map[string]interface{}{"error": err.Error()})
+		}
+	}()
 	log.Info("ingest started", map[string]interface{}{"queue": queueURL, "version": cfg.BuildVersion})
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 	log.Info("ingest: draining", nil)
-	consumer.Stop() // in-flight batches commit or roll back first
+	_ = consumer.Stop() // in-flight batches commit or roll back first
 	sdCtx, cancel := context.WithTimeout(context.Background(), drainTimeout)
 	defer cancel()
 	_ = srv.Shutdown(sdCtx)

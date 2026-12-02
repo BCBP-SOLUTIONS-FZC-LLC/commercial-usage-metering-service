@@ -125,7 +125,7 @@ func main() {
 
 	// usage_system pool: the outbox runner reads every tenant's outbox rows.
 	openCtx, cancelOpen = context.WithTimeout(context.Background(), poolOpenTimeout)
-	sysPool, err := syspool.New(openCtx, postgres.StatementTimeout(postgres.EnvStatementTimeout, 5*time.Second), log)
+	sysPool, err := syspool.New(openCtx, postgres.EnvStatementTimeout, 5*time.Second, log)
 	cancelOpen()
 	if err != nil {
 		log.Error("open system pool", map[string]interface{}{"error": err.Error()})

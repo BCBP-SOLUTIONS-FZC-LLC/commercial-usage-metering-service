@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres"
 )
@@ -33,9 +34,10 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "init logger: "+err.Error())
 		return 1
 	}
-	dsn := postgres.MigrateDSNFromEnv()
-	if dsn == "" {
-		log.Error("DATABASE_MIGRATE_URL is not set", nil)
+	// Strict: never the app DSN, which addresses PgBouncer and a role without DDL rights.
+	dsn, err := pgcommon.MigrationDSNFromEnvStrict()
+	if err != nil {
+		log.Error(err.Error(), nil)
 		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), migrateTimeout)

@@ -28,12 +28,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/sqs"
-	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/logger"
 
@@ -85,8 +82,16 @@ func run(job string) error {
 	if err != nil {
 		return fmt.Errorf("init logger: %w", err)
 	}
-	_ = gincommon.ObservabilityMiddlewares(gincommon.Config{Logger: log, ServiceName: envx.String("SERVICE_NAME", serviceName),
-		Domain: "commercial", Environment: appEnv})
+	svcName := envx.String("SERVICE_NAME", serviceName)
+	shutdownTracing, err := gincommon.InitTracingWithConfig(gincommon.TracingConfig{
+		ServiceName: svcName, BuildVersion: envx.String("BUILD_VERSION", "unknown"), Domain: "commercial", Environment: appEnv, Logger: log,
+	})
+	if err != nil {
+		return fmt.Errorf("init tracing: %w", err)
+	}
+	defer shutdownTracing() // flushes the run's spans before the pod exits
+	_ = gincommon.ObservabilityMiddlewares(gincommon.Config{Logger: log, ServiceName: svcName,
+		BuildVersion: envx.String("BUILD_VERSION", "unknown"), Domain: "commercial", Environment: appEnv})
 	metrics.Register()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -99,7 +104,7 @@ func run(job string) error {
 		}
 	}()
 	openCtx, cancelOpen := context.WithTimeout(ctx, 15*time.Second)
-	pool, err := syspool.New(openCtx, postgres.StatementTimeout("PG_JOB_STATEMENT_TIMEOUT", 30*time.Second), log)
+	pool, err := syspool.New(openCtx, postgres.EnvJobStatementTimeout, 30*time.Second, log)
 	cancelOpen()
 	if err != nil {
 		return fmt.Errorf("open system pool: %w", err)
@@ -144,7 +149,7 @@ func run(job string) error {
 		return err
 	}
 	defer closeValkey()
-	watermark, err := queueWatermark(ctx)
+	watermark, err := queueWatermark()
 	if err != nil {
 		return err
 	}
@@ -216,48 +221,34 @@ func apiCountSource() (port.APICountSource, func(), error) {
 }
 
 // sqsWatermark implements port.QueueWatermark on gateway-usage-q: drained
-// when no message is visible or in flight (§8.6 step 2).
+// when no message is visible, in flight or delayed (§8.6 step 2), as
+// platform-events' QueueInspector reports it. A failed or incomplete read is
+// an error, never "drained".
 type sqsWatermark struct {
-	client *sqs.Client
-	url    string
+	inspector *events.QueueInspector
+	url       string
 }
 
 func (w sqsWatermark) Drained(ctx context.Context) (bool, error) {
-	out, err := w.client.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{
-		QueueUrl: aws.String(w.url),
-		AttributeNames: []sqstypes.QueueAttributeName{sqstypes.QueueAttributeNameApproximateNumberOfMessages,
-			sqstypes.QueueAttributeNameApproximateNumberOfMessagesNotVisible},
-	})
+	st, err := w.inspector.Stats(ctx, w.url)
 	if err != nil {
 		return false, err
 	}
-	for _, k := range []sqstypes.QueueAttributeName{sqstypes.QueueAttributeNameApproximateNumberOfMessages,
-		sqstypes.QueueAttributeNameApproximateNumberOfMessagesNotVisible} {
-		n, err := strconv.Atoi(out.Attributes[string(k)])
-		if err != nil {
-			return false, fmt.Errorf("queue attribute %s: %w", k, err)
-		}
-		if n > 0 {
-			return false, nil
-		}
-	}
-	return true, nil
+	return st.Empty(), nil
 }
 
 // queueWatermark builds the watermark from GATEWAY_USAGE_QUEUE_URL; without
 // it the close does not wait and records ingest_complete false.
-func queueWatermark(ctx context.Context) (port.QueueWatermark, error) {
+func queueWatermark() (port.QueueWatermark, error) {
 	url := strings.TrimSpace(os.Getenv("GATEWAY_USAGE_QUEUE_URL"))
 	if url == "" {
 		return nil, nil
 	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(envx.String("AWS_REGION", "ap-south-1")))
+	inspector, err := events.NewQueueInspector(events.QueueInspectorConfig{
+		Region: envx.String("AWS_REGION", "ap-south-1"), EndpointURL: os.Getenv("AWS_ENDPOINT_URL"),
+	})
 	if err != nil {
-		return nil, fmt.Errorf("load AWS config: %w", err)
+		return nil, fmt.Errorf("queue inspector: %w", err)
 	}
-	var opts []func(*sqs.Options)
-	if ep := os.Getenv("AWS_ENDPOINT_URL"); ep != "" {
-		opts = append(opts, func(o *sqs.Options) { o.BaseEndpoint = &ep })
-	}
-	return sqsWatermark{client: sqs.NewFromConfig(cfg, opts...), url: url}, nil
+	return sqsWatermark{inspector: inspector, url: url}, nil
 }

@@ -2,20 +2,18 @@ package feed
 
 import (
 	"context"
-	"encoding/base64"
+	"encoding/json"
 	"errors"
-	"strconv"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/sqs"
-	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
+
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/service"
 )
 
@@ -24,12 +22,9 @@ const record = `{"call_id":"6f9c1b2e-0000-4000-8000-0000000000aa","tenant_id":"a
 
 func TestDecode_Formats(t *testing.T) {
 	for name, body := range map[string]string{
-		"single":   record,
-		"records":  `{"records":[` + record + `,` + record + `]}`,
-		"array":    `[` + record + `]`,
-		"envelope": `{"id":"e","type":"GatewayUsage","source":"ai","data":{"records":[` + record + `]}}`,
-		"glue": `{"id":"e","type":"GatewayUsage","source":"ai","tenant_id":"aaaaaaaa-0000-4000-8000-000000000001",` +
-			`"dataschema":"glue:x","data":"` + base64.StdEncoding.EncodeToString(append(append([]byte{3, 0}, make([]byte, 16)...), record...)) + `"}`,
+		"single":  record,
+		"records": `{"records":[` + record + `,` + record + `]}`,
+		"array":   `[` + record + `]`,
 	} {
 		raws, err := Decode([]byte(body))
 		require.NoError(t, err, name)
@@ -50,70 +45,66 @@ func TestDecode_Rejections(t *testing.T) {
 		`{"tokens_in":"ten"}`:               domain.RejectInvalid,
 		`{"call_id":"x","prompt":"secret"}`: domain.RejectContent,
 		`{"records":[{"Messages":[]}]}`:     domain.RejectContent,
-		`{"records":[{"a":1},{"completion":""}]}`:                                                            domain.RejectContent,
-		`{"records":[{"a":1}],"prompt":"x"}`:                                                                 domain.RejectContent,
-		`{"call_id":"x","attributes":{"messages":[]}}`:                                                       domain.RejectContent,
-		`{"type":"t","source":"s","data":"!!"}`:                                                              domain.RejectDecode,
-		`{"type":"t","source":"s","data":"AAAA"}`:                                                            domain.RejectDecode,
-		`{"type":"t","source":"s","tenant_id":"bbbbbbbb-0000-4000-8000-000000000002","data":` + record + `}`: domain.RejectInvalid,
+		`{"records":[{"a":1},{"completion":""}]}`:      domain.RejectContent,
+		`{"records":[{"a":1}],"prompt":"x"}`:           domain.RejectContent,
+		`{"call_id":"x","attributes":{"messages":[]}}`: domain.RejectContent,
 	} {
 		_, err := Decode([]byte(body))
 		assert.Equal(t, want, domain.RejectReasonOf(err), body)
 	}
 }
 
-type fakeSQS struct {
-	mu       sync.Mutex
-	batches  [][]sqstypes.Message
-	deleted  []string
-	failRecv error
-	failDel  bool
+// Every record must belong to the envelope's tenant when it names one.
+func TestDecodeEnvelope_TenantMustMatch(t *testing.T) {
+	env := events.Envelope[json.RawMessage]{TenantID: "bbbbbbbb-0000-4000-8000-000000000002", Payload: json.RawMessage(record)}
+	_, err := DecodeEnvelope(env)
+	assert.Equal(t, domain.RejectInvalid, domain.RejectReasonOf(err))
+	env.TenantID = "AAAAAAAA-0000-4000-8000-000000000001"
+	raws, err := DecodeEnvelope(env)
+	require.NoError(t, err)
+	assert.Len(t, raws, 1)
+	env.TenantID = ""
+	_, err = DecodeEnvelope(env)
+	assert.NoError(t, err, "an envelope without a tenant is not checked")
 }
 
-func (f *fakeSQS) ReceiveMessage(ctx context.Context, _ *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
-	f.mu.Lock()
-	if f.failRecv != nil {
-		f.mu.Unlock()
-		return nil, f.failRecv
-	}
-	if len(f.batches) == 0 {
-		f.mu.Unlock() // long poll without holding the lock
-		<-ctx.Done()
-		return &sqs.ReceiveMessageOutput{}, ctx.Err()
-	}
-	b := f.batches[0]
-	f.batches = f.batches[1:]
-	f.mu.Unlock()
-	return &sqs.ReceiveMessageOutput{Messages: b}, nil
+// fakeInbox claims ids in memory: seen ids are duplicates; badIDs are not
+// UUIDs; fail is a database error.
+type fakeInbox struct {
+	seen  map[string]bool
+	bad   map[string]bool
+	fail  error
+	calls int
 }
 
-func (f *fakeSQS) DeleteMessageBatch(_ context.Context, in *sqs.DeleteMessageBatchInput, _ ...func(*sqs.Options)) (*sqs.DeleteMessageBatchOutput, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.failDel {
-		return nil, errors.New("delete failed")
+func (f *fakeInbox) ProcessBatchOnce(ctx context.Context, evs []port.InboxEvent, fn func(context.Context, []int) error) error {
+	f.calls++
+	var invalid []int
+	for i, e := range evs {
+		if f.bad[e.ID] {
+			invalid = append(invalid, i)
+		}
 	}
-	for _, e := range in.Entries {
-		f.deleted = append(f.deleted, aws.ToString(e.ReceiptHandle))
+	if len(invalid) > 0 {
+		return &port.InvalidEventIDsError{Indexes: invalid}
 	}
-	return &sqs.DeleteMessageBatchOutput{}, nil
-}
-
-func (f *fakeSQS) GetQueueAttributes(context.Context, *sqs.GetQueueAttributesInput, ...func(*sqs.Options)) (*sqs.GetQueueAttributesOutput, error) {
-	return &sqs.GetQueueAttributesOutput{}, f.failRecv
-}
-
-type fakeDLQ struct {
-	reasons []string
-	fail    bool
-}
-
-func (d *fakeDLQ) SendToDLQ(_ context.Context, _ string, _ []byte, _ map[string]string, reason string) error {
-	if d.fail {
-		return errors.New("dlq down")
+	if f.fail != nil {
+		return f.fail
 	}
-	d.reasons = append(d.reasons, reason)
-	return nil
+	if f.seen == nil {
+		f.seen = map[string]bool{}
+	}
+	var fresh []int
+	for i, e := range evs {
+		if !f.seen[e.ID] {
+			f.seen[e.ID] = true
+			fresh = append(fresh, i)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	return fn(ctx, fresh)
 }
 
 type fakeIngest struct {
@@ -131,12 +122,12 @@ func (i *fakeIngest) IngestBatch(_ context.Context, r []domain.UsageRecord) (ser
 
 type fakeObs struct {
 	rejected []domain.RejectReason
-	lag      time.Duration
+	lags     []time.Duration
 	failed   int
 }
 
 func (o *fakeObs) Rejected(r domain.RejectReason) { o.rejected = append(o.rejected, r) }
-func (o *fakeObs) Lag(d time.Duration)            { o.lag = d }
+func (o *fakeObs) Lag(d time.Duration)            { o.lags = append(o.lags, d) }
 func (o *fakeObs) BatchFailed()                   { o.failed++ }
 
 type nopLog struct{}
@@ -147,88 +138,113 @@ func (nopLog) Error(string, map[string]interface{}) {}
 
 var t0 = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 
-func msg(handle, body string, sentAgo time.Duration) sqstypes.Message {
-	return sqstypes.Message{MessageId: aws.String(handle), ReceiptHandle: aws.String(handle), Body: aws.String(body),
-		Attributes: map[string]string{"SentTimestamp": itoa(t0.Add(-sentAgo).UnixMilli())}}
+func item(id, payload string) events.BatchItem {
+	return events.BatchItem{
+		Envelope: events.Envelope[json.RawMessage]{ID: id, Type: "ModelCallCompleted", Payload: json.RawMessage(payload)},
+		Source:   events.SourceMessage{MessageID: "sqs-" + id},
+	}
 }
 
-func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+const (
+	id1 = "11111111-0000-4000-8000-000000000001"
+	id2 = "11111111-0000-4000-8000-000000000002"
+	id3 = "11111111-0000-4000-8000-000000000003"
+	id4 = "11111111-0000-4000-8000-000000000004"
+)
 
-func newTestConsumer(f *fakeSQS, d *fakeDLQ, i *fakeIngest, o *fakeObs) *Consumer {
-	return NewConsumer(Config{QueueURL: "q", Policy: domain.IngestPolicy{MaxFutureSkew: 5 * time.Minute}, Now: func() time.Time { return t0 }, ErrorPause: time.Millisecond},
-		f, d, i, o, nopLog{})
+func newHandler(in *fakeInbox, i *fakeIngest, o *fakeObs) *Handler {
+	return NewHandler(Config{Policy: domain.IngestPolicy{MaxFutureSkew: 5 * time.Minute}, Now: func() time.Time { return t0 }}, in, i, o, nopLog{})
 }
 
-// Valid messages are ingested as one batch and deleted after commit; a
-// rejected one goes to the DLQ and is deleted (LLD §7.4, §8.1).
-func TestConsumer_BatchAndRejects(t *testing.T) {
-	f := &fakeSQS{batches: [][]sqstypes.Message{{
-		msg("m1", record, 3*time.Second),
-		msg("m2", `{"records":[`+record+`]}`, time.Second),
-		msg("m3", `{"prompt":"x"}`, 0),
-		msg("m4", `not json`, 0),
-	}}}
-	d, i, o := &fakeDLQ{}, &fakeIngest{}, &fakeObs{}
-	require.NoError(t, newTestConsumer(f, d, i, o).Poll(context.Background()))
-	require.Len(t, i.got, 1, "one transaction for the batch")
-	assert.Len(t, i.got[0], 2)
-	assert.Equal(t, []string{"content", "decode"}, d.reasons)
-	assert.ElementsMatch(t, []string{"m1", "m2", "m3", "m4"}, f.deleted)
-	assert.Equal(t, 3*time.Second, o.lag)
+func outcomes(rs []events.BatchResult) []events.BatchOutcome {
+	out := make([]events.BatchOutcome, len(rs))
+	for i, r := range rs {
+		out[i] = r.Outcome
+	}
+	return out
 }
 
-// A failed batch is not deleted: redelivered. Rejects already in the DLQ are.
-func TestConsumer_FailedBatchStaysOnQueue(t *testing.T) {
-	f := &fakeSQS{batches: [][]sqstypes.Message{{msg("m1", record, 0), msg("bad", `[]`, 0)}}}
-	d, i, o := &fakeDLQ{}, &fakeIngest{fail: true}, &fakeObs{}
-	err := newTestConsumer(f, d, i, o).Poll(context.Background())
-	assert.ErrorIs(t, err, ErrBatch)
-	assert.Equal(t, []string{"bad"}, f.deleted)
+// Valid envelopes are claimed and ingested as one batch (one transaction) and
+// acknowledged; a rejected one is dead-lettered and never holds the others back.
+func TestHandleBatch_BatchAndRejects(t *testing.T) {
+	in, ing, o := &fakeInbox{}, &fakeIngest{}, &fakeObs{}
+	rs, err := newHandler(in, ing, o).HandleBatch(context.Background(), []events.BatchItem{
+		item(id1, record),
+		item(id2, `{"records":[`+record+`]}`),
+		item(id3, `{"prompt":"x"}`),
+		item(id4, `not json`),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []events.BatchOutcome{events.BatchOutcomeAck, events.BatchOutcomeAck, events.BatchOutcomeDeadLetter, events.BatchOutcomeDeadLetter}, outcomes(rs))
+	assert.Equal(t, "content", rs[2].Reason)
+	assert.Equal(t, "decode", rs[3].Reason)
+	require.Len(t, ing.got, 1, "one transaction for the batch")
+	assert.Len(t, ing.got[0], 2)
+	assert.Equal(t, []domain.RejectReason{domain.RejectContent, domain.RejectDecode}, o.rejected)
+}
+
+// A redelivered envelope is a duplicate: acknowledged, not counted twice.
+func TestHandleBatch_DuplicateEnvelopeNotCounted(t *testing.T) {
+	in, ing := &fakeInbox{}, &fakeIngest{}
+	h := newHandler(in, ing, &fakeObs{})
+	_, err := h.HandleBatch(context.Background(), []events.BatchItem{item(id1, record)})
+	require.NoError(t, err)
+	rs, err := h.HandleBatch(context.Background(), []events.BatchItem{item(id1, record), item(id2, record)})
+	require.NoError(t, err)
+	assert.Equal(t, []events.BatchOutcome{events.BatchOutcomeAck, events.BatchOutcomeAck}, outcomes(rs))
+	require.Len(t, ing.got, 2)
+	assert.Len(t, ing.got[1], 1, "only the unseen envelope's record")
+}
+
+// A failed batch is retried whole; the rejects already settled stay settled.
+func TestHandleBatch_FailedBatchIsRetried(t *testing.T) {
+	in, ing, o := &fakeInbox{}, &fakeIngest{fail: true}, &fakeObs{}
+	rs, err := newHandler(in, ing, o).HandleBatch(context.Background(), []events.BatchItem{item(id1, record), item(id2, `[]`)})
+	require.NoError(t, err)
+	assert.Equal(t, []events.BatchOutcome{events.BatchOutcomeRetry, events.BatchOutcomeDeadLetter}, outcomes(rs))
+	assert.ErrorIs(t, rs[0].Err, ErrBatch)
 	assert.Equal(t, 1, o.failed)
+
+	in2 := &fakeInbox{fail: errors.New("claim failed")}
+	rs, err = newHandler(in2, &fakeIngest{}, &fakeObs{}).HandleBatch(context.Background(), []events.BatchItem{item(id1, record)})
+	require.NoError(t, err)
+	assert.Equal(t, []events.BatchOutcome{events.BatchOutcomeRetry}, outcomes(rs))
 }
 
-// A DLQ failure leaves the message on the queue for redelivery.
-func TestConsumer_DLQFailureLeavesMessage(t *testing.T) {
-	f := &fakeSQS{batches: [][]sqstypes.Message{{msg("bad", `[]`, 0)}}}
-	d := &fakeDLQ{fail: true}
-	require.NoError(t, newTestConsumer(f, d, &fakeIngest{}, &fakeObs{}).Poll(context.Background()))
-	assert.Empty(t, f.deleted)
+// An envelope id that is not a UUID cannot be claimed: it is dead-lettered
+// and the rest of the batch is counted.
+func TestHandleBatch_InvalidEventIDDeadLettered(t *testing.T) {
+	in, ing := &fakeInbox{bad: map[string]bool{"not-a-uuid": true}}, &fakeIngest{}
+	rs, err := newHandler(in, ing, &fakeObs{}).HandleBatch(context.Background(), []events.BatchItem{
+		item(id1, record), item("not-a-uuid", record), item(id2, record)})
+	require.NoError(t, err)
+	assert.Equal(t, []events.BatchOutcome{events.BatchOutcomeAck, events.BatchOutcomeDeadLetter, events.BatchOutcomeAck}, outcomes(rs))
+	assert.Equal(t, "invalid", rs[1].Reason)
+	require.Len(t, ing.got, 1)
+	assert.Len(t, ing.got[0], 2)
+	assert.Equal(t, 2, in.calls, "the second claim is without the bad id")
 }
 
-func TestConsumer_ValidationRejectsFutureRecord(t *testing.T) {
+func TestHandleBatch_ValidationRejectsFutureRecord(t *testing.T) {
 	future := `{"call_id":"6f9c1b2e-0000-4000-8000-0000000000aa","tenant_id":"aaaaaaaa-0000-4000-8000-000000000001",
 	 "tokens_in":1,"tokens_out":1,"timestamp":"2026-11-20T13:00:00Z","model_profile":"s","backend":"b"}`
-	f := &fakeSQS{batches: [][]sqstypes.Message{{msg("f", future, 0)}}}
-	d := &fakeDLQ{}
-	require.NoError(t, newTestConsumer(f, d, &fakeIngest{}, &fakeObs{}).Poll(context.Background()))
-	assert.Equal(t, []string{"future_time_clamp"}, d.reasons)
+	rs, err := newHandler(&fakeInbox{}, &fakeIngest{}, &fakeObs{}).HandleBatch(context.Background(), []events.BatchItem{item(id1, future)})
+	require.NoError(t, err)
+	assert.Equal(t, events.BatchOutcomeDeadLetter, rs[0].Outcome)
+	assert.Equal(t, "future_time_clamp", rs[0].Reason)
 }
 
-func TestConsumer_ReceiveErrorAndEmpty(t *testing.T) {
-	f := &fakeSQS{failRecv: errors.New("no network")}
-	c := newTestConsumer(f, &fakeDLQ{}, &fakeIngest{}, &fakeObs{})
-	assert.Error(t, c.Poll(context.Background()))
-	assert.Error(t, c.Health(context.Background()))
+// An empty receive is the drained signal; a failed receive records nothing.
+func TestPollObserver(t *testing.T) {
+	o := &fakeObs{}
+	h := newHandler(&fakeInbox{}, &fakeIngest{}, o)
+	h.PollObserver(0, time.Time{}, nil)
+	h.PollObserver(3, t0.Add(-4*time.Second), nil)
+	h.PollObserver(0, time.Time{}, errors.New("no network"))
+	h.PollObserver(1, t0.Add(time.Minute), nil) // clock skew: never negative
+	assert.Equal(t, []time.Duration{0, 4 * time.Second, 0}, o.lags)
 }
 
-func TestConsumer_DeleteFailureIsTolerated(t *testing.T) {
-	f := &fakeSQS{batches: [][]sqstypes.Message{{msg("m1", record, 0)}}, failDel: true}
-	i := &fakeIngest{}
-	require.NoError(t, newTestConsumer(f, &fakeDLQ{}, i, &fakeObs{}).Poll(context.Background()))
-	assert.Len(t, i.got, 1, "committed; redelivery is a no-op by (month, call_id)")
-}
-
-func TestConsumer_StartStop(t *testing.T) {
-	f := &fakeSQS{batches: [][]sqstypes.Message{{msg("m1", record, 0)}}}
-	i := &fakeIngest{}
-	c := newTestConsumer(f, &fakeDLQ{}, i, &fakeObs{})
-	c.Start(context.Background())
-	require.Eventually(t, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.deleted) == 1 }, 2*time.Second, 5*time.Millisecond)
-	c.Stop()
-	require.NoError(t, c.Health(context.Background()))
-	assert.Equal(t, 2, NewConsumer(Config{}, f, nil, nil, nil, nopLog{}).cfg.Workers)
-}
-
-func TestSentAtMissing(t *testing.T) {
-	assert.True(t, sentAt(sqstypes.Message{}).IsZero())
+func TestNewHandler_DefaultsClock(t *testing.T) {
+	assert.NotNil(t, NewHandler(Config{}, &fakeInbox{}, &fakeIngest{}, &fakeObs{}, nopLog{}).cfg.Now)
 }

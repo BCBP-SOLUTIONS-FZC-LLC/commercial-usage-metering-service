@@ -107,7 +107,7 @@ func run() error {
 	ctx := context.Background()
 
 	openCtx, cancelOpen := context.WithTimeout(ctx, 15*time.Second)
-	pool, err := syspool.New(openCtx, postgres.StatementTimeout(postgres.EnvStatementTimeout, 5*time.Second), log)
+	pool, err := syspool.New(openCtx, postgres.EnvStatementTimeout, 5*time.Second, log)
 	cancelOpen()
 	if err != nil {
 		return fmt.Errorf("open system pool: %w", err)

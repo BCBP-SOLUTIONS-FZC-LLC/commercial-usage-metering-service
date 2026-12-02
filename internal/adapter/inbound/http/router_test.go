@@ -58,7 +58,8 @@ func TestReadyz_FailingCheckNamesItWithoutTheError(t *testing.T) {
 	h := newTestRouter(t, RouterConfig{Readiness: map[string]Pinger{"postgres": PingerFunc(failing)}})
 	w := get(t, h, http.MethodGet, "/readyz", nil)
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-	assert.JSONEq(t, `{"status":"unhealthy","check":"postgres"}`, w.Body.String())
+	pr := decodeProblem(t, w)
+	assert.Equal(t, "readiness check failed: postgres", pr.Detail)
 	assert.NotContains(t, w.Body.String(), "10.0.0.1")
 }
 

@@ -68,17 +68,6 @@ func TestEnvConfig_LogsRejectedSettings(t *testing.T) {
 	_ = EnvConfig(nil) // no logger: no panic
 }
 
-func TestStatementTimeout(t *testing.T) {
-	t.Setenv("X_TIMEOUT", "")
-	assert.Equal(t, 5*time.Second, StatementTimeout("X_TIMEOUT", 5*time.Second))
-	t.Setenv("X_TIMEOUT", "nonsense")
-	assert.Equal(t, 5*time.Second, StatementTimeout("X_TIMEOUT", 5*time.Second))
-	t.Setenv("X_TIMEOUT", "-1s")
-	assert.Equal(t, 5*time.Second, StatementTimeout("X_TIMEOUT", 5*time.Second))
-	t.Setenv("X_TIMEOUT", "30s")
-	assert.Equal(t, 30*time.Second, StatementTimeout("X_TIMEOUT", 5*time.Second))
-}
-
 func TestNewAppPool_NeedsDSN(t *testing.T) {
 	t.Setenv(EnvAppDSN, " ")
 	_, err := NewAppPool(context.Background(), nil, nil)
@@ -106,11 +95,6 @@ func TestLoggerAdapter(t *testing.T) {
 	l.Warn("w")
 	l.Error("e", pgdomain.Field{Key: "err", Value: "x"})
 	assert.Equal(t, []string{"debug d map[k:1]", "info i map[]", "warn w map[]", "error e map[err:x]"}, r.lines)
-}
-
-func TestMigrateDSNFromEnv(t *testing.T) {
-	t.Setenv(EnvMigrateDSN, " postgres://m ")
-	assert.Equal(t, "postgres://m", MigrateDSNFromEnv())
 }
 
 func TestMigrateSchema_NeedsDSN(t *testing.T) {
