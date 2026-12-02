@@ -74,7 +74,6 @@ if $is_prod_go; then
   fi
   # 5. SNS/SQS SDK only in the process wiring files
   if ! [[ "$path" =~ /cmd/(server|ingest|worker|jobs)/main\.go$ ]] \
-    && ! { [[ "$path" == */internal/adapter/inbound/feed/consumer.go ]] && ! grep -Eq '"github\.com/aws/aws-sdk-go-v2/service/sns' <<<"$content"; } \
     && grep -Eq '"github\.com/aws/aws-sdk-go-v2/service/(sns|sqs)(/[a-z0-9]+)*"' <<<"$content"; then
     block "events-bypass" "only cmd/{server,ingest,worker,jobs}/main.go may import the SNS/SQS SDK (to hand a client to platform-events). Publish via port.EventPublisher, consume via the registered platform-events handler."
   fi

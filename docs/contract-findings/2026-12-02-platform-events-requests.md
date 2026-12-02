@@ -1,6 +1,6 @@
 # Request to platform-events: what we need to drop our last direct AWS use
 
-**Draft, not sent.** From: Commercial (Usage & Metering). To: the platform-events team.
+**Delivered in platform-events v2.4.0 (2 Dec 2026); adopted here (CHANGELOG, LLD change B-73).** Originally a draft request. From: Commercial (Usage & Metering). To: the platform-events team.
 Library version checked: `platform-events/v2` v2.3.0 (the latest release).
 
 Outbox publishing, the envelope consumers (inbox dedup, DLQ forwarding), the DLQ publisher and the audit outbox already go through platform-events. Three things in this service still use the AWS SDK directly because v2.3.0 has no equivalent. Each is a small, contained piece of code on our side that we would delete once the library offers it.
@@ -30,6 +30,6 @@ Suggested: `events.QueueStats(ctx, queueURL) (visible, inFlight, delayed int, er
 
 Suggested: a library `GlueCodec` with `NewGlueCodec(ctx, GlueClient, registryName)` and `Encode`, sharing `GlueDecodeCodec`'s header handling. Our implementation is a starting point; we are glad to contribute it.
 
-## What we do meanwhile
+## Outcome
 
-Nothing changes: the three pieces stay as documented exceptions (arch-lint component `inbound_feed`, the `guard-invariants.sh` allow-list, B-70 for the Glue side). When the library releases each item we remove ours, with tests, in one change per item.
+v2.4.0 added `NewSQSBatchConsumer`, `inbox.Store.ProcessBatch`, `WithPollObserver`, `SourceMessage.SentTimestamp`, `QueueInspector` (`Stats`, `Health`) and `GlueCodec`. All three pieces are replaced; the exceptions in arch-lint, the guard script and the hook are removed.

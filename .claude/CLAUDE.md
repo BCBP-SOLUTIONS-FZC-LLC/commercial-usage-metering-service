@@ -84,7 +84,7 @@ Check the branch and that its PR is still open (`gh pr view`) before every commi
 ## Hooks and agents
 
 `.claude/settings.json` wires:
-- **PreToolUse `.claude/hooks/guard-invariants.sh`** (needs `jq`). It blocks edits to `.env`, edits to a migration already on `origin/main`, a non-LOCAL `SET app.tenant_id`, `database/sql` or raw pgx pools in production Go, the SNS/SQS SDK outside `cmd/{server,ingest,worker,jobs}/main.go` (SQS only is also allowed in `internal/adapter/inbound/feed/consumer.go`, the feed batch consumer), `outbox.Enqueue*` outside `eventbus/publisher.go`, `internal/core` importing an adapter, and any write to `quota:tenant:*` / `quota:usage:*` (USG-INV-12). Bash edits are not seen; CI stays the gate.
+- **PreToolUse `.claude/hooks/guard-invariants.sh`** (needs `jq`). It blocks edits to `.env`, edits to a migration already on `origin/main`, a non-LOCAL `SET app.tenant_id`, `database/sql` or raw pgx pools in production Go, the SNS/SQS SDK outside `cmd/{server,ingest,worker,jobs}/main.go`, `outbox.Enqueue*` outside `eventbus/publisher.go`, `internal/core` importing an adapter, and any write to `quota:tenant:*` / `quota:usage:*` (USG-INV-12). Bash edits are not seen; CI stays the gate.
 - **PostToolUse `.claude/hooks/gofmt.sh`**: `gofmt -w` on each edited Go file.
 
 Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <scratch>/review.diff; git diff HEAD >> <scratch>/review.diff`):

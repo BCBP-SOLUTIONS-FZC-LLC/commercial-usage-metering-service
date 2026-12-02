@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"testing"
 	"time"
 
@@ -93,7 +94,7 @@ func TestGlueCodec(t *testing.T) {
 	_, err = c.Decode(context.Background(), "", []byte("x"))
 	assert.Error(t, err)
 	_, _, err = c.Encode(context.Background(), "Unknown", nil)
-	assert.ErrorIs(t, err, ErrNoSchema)
+	assert.ErrorIs(t, err, events.ErrGlueNoSchema)
 
 	_, err = NewGlueCodec(context.Background(), &fakeGlue{fail: true}, "usage-events")
 	assert.Error(t, err, "not registered: fail fast")

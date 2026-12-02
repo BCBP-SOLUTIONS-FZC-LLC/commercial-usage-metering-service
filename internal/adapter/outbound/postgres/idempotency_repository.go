@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
@@ -20,7 +21,10 @@ type IdempotencyRepository struct {
 	store *inbox.Store
 }
 
-var _ port.Inbox = (*IdempotencyRepository)(nil)
+var (
+	_ port.Inbox      = (*IdempotencyRepository)(nil)
+	_ port.BatchInbox = (*IdempotencyRepository)(nil)
+)
 
 // NewIdempotencyRepository returns the inbox of one consumer.
 func NewIdempotencyRepository(pool *pgcommon.Pool, consumer string) (*IdempotencyRepository, error) {
@@ -54,3 +58,47 @@ func (r *IdempotencyRepository) ProcessOnce(ctx context.Context, eventID, eventT
 
 // Consumer is the ledger's consumer name.
 func (r *IdempotencyRepository) Consumer() string { return r.store.Consumer() }
+
+// batchAttempts bounds the retries of a batch that lost a deadlock or a
+// serialization conflict on a hot counter row; the whole batch (claims and
+// writes) rolled back, so running it again is safe.
+const batchAttempts = 3
+
+// ProcessBatchOnce claims every event id of evs in one statement and runs fn
+// once, in the claiming transaction, with the positions of the events not seen
+// before (platform-events inbox.Store.ProcessBatch). Repositories and the
+// event publisher join the transaction through the context.
+func (r *IdempotencyRepository) ProcessBatchOnce(ctx context.Context, evs []port.InboxEvent, fn func(ctx context.Context, fresh []int) error) error {
+	envs := make([]events.Envelope[json.RawMessage], len(evs))
+	for i, e := range evs {
+		envs[i] = events.Envelope[json.RawMessage]{ID: e.ID, Type: e.Type}
+	}
+	var err error
+	for attempt := 1; attempt <= batchAttempts; attempt++ {
+		err = r.store.ProcessBatch(ctx, envs, func(ctx context.Context, tx pgcommon.Tx, fresh []events.Envelope[json.RawMessage]) error {
+			return fn(WithTx(ctx, tx), freshPositions(envs, fresh))
+		})
+		if err == nil || (!pgcommon.IsDeadlock(err) && !pgcommon.IsSerializationFailure(err)) {
+			break
+		}
+	}
+	var invalid *inbox.InvalidEventIDsError
+	if errors.As(err, &invalid) {
+		return &port.InvalidEventIDsError{Indexes: invalid.Indexes}
+	}
+	return err
+}
+
+// freshPositions maps the fresh envelopes (a subsequence of envs, in order)
+// back to their positions.
+func freshPositions(envs, fresh []events.Envelope[json.RawMessage]) []int {
+	out := make([]int, 0, len(fresh))
+	next := 0
+	for i := range envs {
+		if next < len(fresh) && envs[i].ID == fresh[next].ID {
+			out = append(out, i)
+			next++
+		}
+	}
+	return out
+}

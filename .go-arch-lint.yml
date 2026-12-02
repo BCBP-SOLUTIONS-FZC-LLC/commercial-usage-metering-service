@@ -71,9 +71,10 @@ components:
     in:
       - internal/adapter/inbound/http
 
-  # The usage-feed batch consumer (LLD §8.1): the one adapter that receives
-  # from SQS itself, because the feed is not a platform-events envelope stream
-  # and a batch is one transaction.
+  # The usage-feed batch handler (LLD §8.1): a platform-events batch consumer's
+  # handler. It validates the records, claims the envelope ids through
+  # port.BatchInbox and counts a receive in one transaction. No AWS SDK: the
+  # consumer, DLQ forwarding and queue probe are platform-events'.
   inbound_feed:
     in: internal/adapter/inbound/feed
 
@@ -213,8 +214,9 @@ deps:
     mayDependOn:
       - service
       - domain
+      - port
     canUse:
-      - aws
+      - platformevents
 
   docs_swagger:
     canUse:

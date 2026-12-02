@@ -813,3 +813,50 @@ func TestInbox_OncePerConsumer(t *testing.T) {
 	_, err = postgres.NewIdempotencyRepository(d.system, "")
 	assert.Error(t, err)
 }
+
+// §7.4, §8.1: a receive's envelope ids are claimed in one statement; the
+// unseen ones are handed to fn in the claiming transaction, a duplicate (also
+// within one call) is left out, a failing fn leaves no claim, and an id that
+// is not a UUID claims nothing.
+func TestInbox_BatchOnce(t *testing.T) {
+	d := newDB(t)
+	ctx := context.Background()
+	repo, err := postgres.NewIdempotencyRepository(d.system, "gateway-usage-q")
+	require.NoError(t, err)
+	a, b, c := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	run := func(evs ...string) (fresh []int, err error) {
+		in := make([]port.InboxEvent, len(evs))
+		for i, id := range evs {
+			in[i] = port.InboxEvent{ID: id, Type: "ModelCallCompleted"}
+		}
+		err = repo.ProcessBatchOnce(ctx, in, func(ctx context.Context, f []int) error {
+			_, ok := postgres.TxFrom(ctx)
+			assert.True(t, ok, "fn runs in the claiming transaction")
+			fresh = f
+			return nil
+		})
+		return fresh, err
+	}
+
+	fresh, err := run(a, b, a)
+	require.NoError(t, err)
+	assert.Equal(t, []int{0, 1}, fresh, "the repeat of a within one call is a duplicate")
+	fresh, err = run(b, c)
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, fresh, "b was seen before")
+	fresh, err = run(a, c)
+	require.NoError(t, err)
+	assert.Empty(t, fresh, "all duplicates: fn is not called")
+
+	failing := uuid.NewString()
+	err = repo.ProcessBatchOnce(ctx, []port.InboxEvent{{ID: failing, Type: "X"}}, func(context.Context, []int) error { return errors.New("boom") })
+	assert.Error(t, err)
+	fresh, err = run(failing)
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, fresh, "a failed batch left no claim")
+
+	_, err = run(uuid.NewString(), "not-a-uuid")
+	var invalid *port.InvalidEventIDsError
+	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, []int{1}, invalid.Indexes)
+}

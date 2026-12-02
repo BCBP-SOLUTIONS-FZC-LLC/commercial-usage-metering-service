@@ -1,31 +1,42 @@
-// Package feed is the inbound usage-feed adapter (LLD §7.3.1, §8.1): it
-// receives the AI team's usage records from gateway-usage-q in batches,
-// decodes and validates them, hands a batch to the ingest service, and deletes
-// the messages only after the batch committed.
-//
-// The feed is not consumed as a platform-events stream (its format is open
-// with the AI team, UM-OQ-12), and a batch is one transaction (LLD §8.1,
-// §21), so this adapter runs its own SQS receive loop. It is the one place
-// outside cmd/* that uses the SQS SDK; rejected messages go to the DLQ through
-// platform-events' DLQ publisher.
+// Package feed is the inbound usage-feed adapter (LLD §7.3.1, §8.1): a
+// platform-events batch handler for gateway-usage-q. The consumer (receive,
+// Glue decode, envelope parse, DLQ forwarding, deletes, retries) is
+// platform-events'; this package validates the AI team's usage records,
+// claims the envelope ids in the inbox and hands the records to the ingest
+// service in one transaction per receive.
 package feed
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
+
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 )
 
-// Decode turns one message body into raw records. It accepts the formats
-// LLD §7.3.1 allows while the feed contract is open (UM-OQ-12): a single
-// record object, {"records": [...]}, a bare array, and a platform-events
-// envelope whose data is any of those, plain or Glue-framed (HLD §9.3). A
-// body that names a content field anywhere, at any depth, is rejected
-// (USG-INV-10).
+// DecodeEnvelope turns the data of one usage-feed envelope into raw records:
+// a single record object, {"records": [...]} or a bare array. A payload that
+// names a content field anywhere, at any depth, is rejected (USG-INV-10), and
+// every record must belong to the envelope's tenant when it names one.
+func DecodeEnvelope(env events.Envelope[json.RawMessage]) ([]domain.RawUsageRecord, error) {
+	recs, err := Decode(env.Payload)
+	if err != nil {
+		return nil, err
+	}
+	if tenant := strings.TrimSpace(env.TenantID); tenant != "" {
+		for i, r := range recs {
+			if r.TenantID == nil || !strings.EqualFold(*r.TenantID, tenant) {
+				return nil, &domain.RejectError{Reason: domain.RejectInvalid, Detail: fmt.Sprintf("record %d: tenant_id differs from the envelope's", i)}
+			}
+		}
+	}
+	return recs, nil
+}
+
+// Decode turns an envelope's data into raw records (see DecodeEnvelope).
 func Decode(body []byte) ([]domain.RawUsageRecord, error) {
 	body = bytes.TrimSpace(body)
 	if len(body) == 0 {
@@ -51,14 +62,11 @@ func Decode(body []byte) ([]domain.RawUsageRecord, error) {
 		if err := json.Unmarshal(body, &probe); err != nil {
 			return nil, decodeErr(err)
 		}
-		switch {
-		case probe["records"] != nil:
+		if probe["records"] != nil {
 			if err := json.Unmarshal(probe["records"], &items); err != nil {
 				return nil, decodeErr(err)
 			}
-		case probe["data"] != nil && probe["type"] != nil && probe["source"] != nil:
-			return decodeEnvelope(probe) // a platform-events envelope around the feed
-		default:
+		} else {
 			items = []json.RawMessage{body}
 		}
 	default:
@@ -114,47 +122,6 @@ func decodeRecord(raw json.RawMessage) (domain.RawUsageRecord, error) {
 		Timestamp: w.Timestamp, ModelProfile: w.ModelProfile, Backend: w.Backend, TaskClass: w.TaskClass,
 		Payer: w.Payer, Capability: w.Capability, CorrelationID: w.CorrelationID, Residency: w.Residency,
 	}, nil
-}
-
-// glueHeaderLen is the Glue wire header: version 0x03, compression 0x00 and
-// the 16-byte schema version id (platform-events GlueDecodeCodec).
-const glueHeaderLen = 18
-
-// decodeEnvelope unwraps a platform-events envelope. Its data is either the
-// feed JSON itself or, with a codec, a base64 string of the Glue-framed JSON.
-// Every record must belong to the envelope's tenant when it names one.
-func decodeEnvelope(env map[string]json.RawMessage) ([]domain.RawUsageRecord, error) {
-	data := bytes.TrimSpace(env["data"])
-	if len(data) > 0 && data[0] == '"' {
-		var b64 string
-		if err := json.Unmarshal(data, &b64); err != nil {
-			return nil, decodeErr(err)
-		}
-		framed, err := base64.StdEncoding.DecodeString(b64)
-		if err != nil {
-			return nil, &domain.RejectError{Reason: domain.RejectDecode, Detail: "envelope data is not base64"}
-		}
-		if len(framed) < glueHeaderLen || framed[0] != 0x03 || framed[1] != 0x00 {
-			return nil, &domain.RejectError{Reason: domain.RejectDecode, Detail: "envelope data is not Glue-framed JSON"}
-		}
-		data = framed[glueHeaderLen:]
-	}
-	recs, err := Decode(data)
-	if err != nil {
-		return nil, err
-	}
-	var tenant string
-	if raw := env["tenant_id"]; raw != nil {
-		_ = json.Unmarshal(raw, &tenant)
-	}
-	if tenant != "" {
-		for i, r := range recs {
-			if r.TenantID == nil || !strings.EqualFold(*r.TenantID, tenant) {
-				return nil, &domain.RejectError{Reason: domain.RejectInvalid, Detail: fmt.Sprintf("record %d: tenant_id differs from the envelope's", i)}
-			}
-		}
-	}
-	return recs, nil
 }
 
 // contentField walks any JSON value for a key named like a content field.
