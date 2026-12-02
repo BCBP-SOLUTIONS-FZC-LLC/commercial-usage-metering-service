@@ -19,4 +19,3 @@ Source: the AI team's `reply-to-commercial-usage-feed-review.md` (a draft they h
 - `call_id` is the caller's id only where the Gateway routes set `preserveXRequestID`. Production routes do not exist yet.
 - The feed stays off until the Worker Pool's re-pin to the engine tag that sends `x-payer` (`engine-v1.3.2`, since `v1.5.0`) is merged. They will tell us. Keep `INGEST_REQUIRE_PAYER` off until then (see `INGEST_REQUIRE_PAYER` in LLD §7.3.1).
 - No real Bedrock call, no AWS topic or queue, no registry framing, no outage longer than 20 seconds. The eight `backend` values wait on Product's choice of ids.
-- Their note says the draft they replied to was ours of 2 Dec; it has not been sent to them yet from here.
