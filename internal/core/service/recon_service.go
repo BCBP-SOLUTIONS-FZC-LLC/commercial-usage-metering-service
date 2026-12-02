@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -156,12 +157,31 @@ func (s *ReconService) Execute(ctx context.Context, run port.NewReconRun) error 
 	return s.fail(ctx, run, err)
 }
 
+// redactions remove what a storage error can carry that an operator reading
+// UM-O3 (and the AL-5 entry) does not need: ARNs, request ids, URLs and
+// 12-digit account ids.
+var redactions = []*regexp.Regexp{
+	regexp.MustCompile(`arn:aws[a-z-]*:[^\s"',]+`),
+	regexp.MustCompile(`(?i)request ?id:? ?[A-Za-z0-9-]+`),
+	regexp.MustCompile(`https?://[^\s"',]+`),
+	regexp.MustCompile(`\b\d{12}\b`),
+}
+
+// failureReason is err's text for the run's last_error: redacted and cut.
+func failureReason(err error) string {
+	reason := err.Error()
+	for _, re := range redactions {
+		reason = re.ReplaceAllString(reason, "[redacted]")
+	}
+	if r := []rune(reason); len(r) > 500 {
+		reason = string(r[:500])
+	}
+	return reason
+}
+
 // fail marks the run failed with err as its reason, with its AL-5 entry.
 func (s *ReconService) fail(ctx context.Context, run port.NewReconRun, err error) error {
-	reason := err.Error()
-	if len(reason) > 1000 {
-		reason = reason[:1000]
-	}
+	reason := failureReason(err)
 	failErr := s.d.Tx.RunInTx(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		if err := s.d.Store.FailRun(ctx, run.RunID, reason); err != nil {
 			return err

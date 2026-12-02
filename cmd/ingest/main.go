@@ -160,8 +160,11 @@ func run() error {
 	handler := feed.NewHandler(feed.Config{
 		Policy: domain.IngestPolicy{
 			MaxFutureSkew: envx.Duration("MAX_FUTURE_SKEW", 300*time.Second),
-			RequirePayer:  envx.Bool("INGEST_REQUIRE_PAYER", false),
-			TaskClassMap:  taskClasses,
+			// Older than the late-record window (336 h) plus a day can no longer be
+			// re-closed: it would open an old period and fill the default partition.
+			MaxPastAge:   envx.Duration("MAX_PAST_AGE", 360*time.Hour),
+			RequirePayer: envx.Bool("INGEST_REQUIRE_PAYER", false),
+			TaskClassMap: taskClasses,
 		},
 	}, inbox, ingest, obs, log)
 	opts := append(eventcfg.SQSConsumerOptions(sqsEnv),

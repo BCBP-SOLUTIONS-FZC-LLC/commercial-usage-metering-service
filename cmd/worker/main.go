@@ -168,6 +168,7 @@ func run() error {
 	var leading atomic.Bool
 	leader := postgres.NewLeader(pool, envx.Duration("LEADER_LEASE_TTL", 15*time.Second), func(l bool) {
 		leading.Store(l)
+		metrics.SetWorkerLeader(l)
 		log.Info("worker leadership changed", map[string]interface{}{"leading": l})
 	})
 
@@ -255,12 +256,25 @@ func lead(ctx context.Context, s *service.SyncService, iv intervals, log workerL
 					continue
 				}
 				j.next = now.Add(j.every)
-				if err := j.run(ctx); err != nil && ctx.Err() == nil {
+				if err := runJob(ctx, j.run); err != nil && ctx.Err() == nil {
 					log.Warn("worker: "+j.name+" failed", map[string]interface{}{"error": err.Error()})
 				}
 			}
 		}
 	}
+}
+
+// runJob runs one periodic job and turns a panic into an error: a bug in one
+// job (a nil map, an unexpected value from a dependency) must not kill the
+// leader and every other job with it. The loop logs it and the job runs again
+// at its next interval.
+func runJob(ctx context.Context, run func(context.Context) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return run(ctx)
 }
 
 // errNoReadCredential is reported until the read-only credential for the

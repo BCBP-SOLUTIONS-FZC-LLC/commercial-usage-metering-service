@@ -220,6 +220,18 @@ func TestMaintenance(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
 
+	// render_applies: only finished rows older than the retention go; an apply
+	// still `submitted` stays however old.
+	require.NoError(t, exec(ctx, d.super, `INSERT INTO render_applies (apply_id, target, tenant_count, status, submitted_at) VALUES
+		($1, 'ingress_api', 1, 'acknowledged', now() - interval '40 days'),
+		($2, 'ingress_api', 1, 'failed', now() - interval '40 days'),
+		($3, 'ingress_api', 1, 'submitted', now() - interval '40 days'),
+		($4, 'ingress_api', 1, 'acknowledged', now() - interval '1 day')`, uuid.New(), uuid.New(), uuid.New(), uuid.New()))
+	n, err = service.NewMaintenanceService(tx, ms, 13, nil).PruneRenderApplies(ctx, 30*24*time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+	assert.Equal(t, int64(2), queryInt(t, ctx, d.super, `SELECT count(*) FROM render_applies`))
+
 	repo, err := postgres.NewIdempotencyRepository(d.system, "tenant-usage-q")
 	require.NoError(t, err)
 	_, err = repo.ProcessOnce(ctx, uuid.NewString(), "TenantSuspended", func(context.Context) error { return nil })

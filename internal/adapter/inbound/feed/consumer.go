@@ -101,22 +101,7 @@ func (h *Handler) HandleBatch(ctx context.Context, batch []events.BatchItem) ([]
 	}
 
 	for len(ok) > 0 {
-		evs := make([]port.InboxEvent, len(ok))
-		for j, a := range ok {
-			e := batch[a.pos].Envelope
-			evs[j] = port.InboxEvent{ID: e.ID, Type: e.Type}
-		}
-		err := h.inbox.ProcessBatchOnce(ctx, evs, func(ctx context.Context, fresh []int) error {
-			var records []domain.UsageRecord
-			for _, j := range fresh {
-				records = append(records, ok[j].recs...)
-			}
-			if len(records) == 0 {
-				return nil
-			}
-			_, err := h.ingest.IngestBatch(ctx, records)
-			return err
-		})
+		err := h.ingestAccepted(ctx, batch, ok)
 		var invalid *port.InvalidEventIDsError
 		switch {
 		case err == nil:
@@ -140,16 +125,48 @@ func (h *Handler) HandleBatch(ctx context.Context, batch []events.BatchItem) ([]
 			ok = rest
 		default:
 			h.obs.BatchFailed()
-			h.log.Error("feed: batch not committed; messages will be redelivered",
-				map[string]interface{}{"messages": len(ok), "error": err.Error()})
-			failure := errors.Join(ErrBatch, err)
+			h.log.Error("feed: batch not committed", map[string]interface{}{"messages": len(ok), "error": err.Error()})
+			if len(ok) == 1 {
+				results[ok[0].pos] = events.BatchRetry(errors.Join(ErrBatch, err))
+				return results, nil
+			}
+			// One poison message must not take its neighbours down: retrying the
+			// whole receive would redeliver all of them together, and after
+			// SQS_MAX_RECEIVE_COUNT dead-letter the good ones with the bad one.
+			// Isolate it: apply each message on its own; only a message that
+			// fails alone is retried (and, if it keeps failing, dead-lettered).
 			for _, a := range ok {
-				results[a.pos] = events.BatchRetry(failure)
+				if err := h.ingestAccepted(ctx, batch, []accepted{a}); err != nil {
+					results[a.pos] = events.BatchRetry(errors.Join(ErrBatch, err))
+					continue
+				}
+				results[a.pos] = events.BatchAck()
 			}
 			return results, nil
 		}
 	}
 	return results, nil
+}
+
+// ingestAccepted claims the envelope ids of items and counts the records of
+// the unseen ones, in one transaction.
+func (h *Handler) ingestAccepted(ctx context.Context, batch []events.BatchItem, items []accepted) error {
+	evs := make([]port.InboxEvent, len(items))
+	for j, a := range items {
+		e := batch[a.pos].Envelope
+		evs[j] = port.InboxEvent{ID: e.ID, Type: e.Type}
+	}
+	return h.inbox.ProcessBatchOnce(ctx, evs, func(ctx context.Context, fresh []int) error {
+		var records []domain.UsageRecord
+		for _, j := range fresh {
+			records = append(records, items[j].recs...)
+		}
+		if len(records) == 0 {
+			return nil
+		}
+		_, err := h.ingest.IngestBatch(ctx, records)
+		return err
+	})
 }
 
 func (h *Handler) deadLetter(item events.BatchItem, reason domain.RejectReason) events.BatchResult {

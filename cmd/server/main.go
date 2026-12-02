@@ -199,6 +199,11 @@ func main() {
 		log.Error("reconciliation and reports", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
+	docsEnabled, docsToken := envBool("DOCS_ENABLED", isDevLikeAppEnv(appEnv)), os.Getenv("DOCS_AUTH_TOKEN")
+	if docsEnabled && docsToken == "" && !isDevLikeAppEnv(appEnv) {
+		fmt.Fprintln(os.Stderr, "startup aborted: DOCS_ENABLED is true in a non-dev environment without DOCS_AUTH_TOKEN (the Swagger UI would be open)")
+		os.Exit(1)
+	}
 	router := httpadapter.NewRouter(httpadapter.RouterConfig{
 		GinConfig:  cfg,
 		Settlement: settlementConfig(pool, ent),
@@ -209,8 +214,8 @@ func main() {
 			"postgres_system": postgres.Pinger{Pool: sysPool},
 		},
 		Docs: httpadapter.DocsConfig{
-			Enabled:   envBool("DOCS_ENABLED", isDevLikeAppEnv(appEnv)),
-			AuthToken: os.Getenv("DOCS_AUTH_TOKEN"),
+			Enabled:   docsEnabled,
+			AuthToken: docsToken,
 		},
 	})
 

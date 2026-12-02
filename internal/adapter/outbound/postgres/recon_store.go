@@ -368,6 +368,19 @@ func (MaintenanceStore) PruneIdempotency(ctx context.Context, retention time.Dur
 	return tag.RowsAffected(), err
 }
 
+// PruneRenderApplies deletes finished apply rows older than retention. A
+// `submitted` row is an apply still in flight (or one the worker will
+// supersede) and is never deleted here.
+func (MaintenanceStore) PruneRenderApplies(ctx context.Context, retention time.Duration) (int64, error) {
+	tx, err := txOf(ctx)
+	if err != nil {
+		return 0, err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM render_applies WHERE status <> 'submitted'
+		AND submitted_at < now() - make_interval(secs => $1::float8)`, retention.Seconds())
+	return tag.RowsAffected(), err
+}
+
 // staleMillis is StartRun's takeover age; nil (0) never takes over a
 // running run.
 func staleMillis(d time.Duration) *int64 {

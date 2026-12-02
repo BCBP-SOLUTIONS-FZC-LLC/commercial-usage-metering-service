@@ -10,7 +10,7 @@ Everything GitHub reads for this repository: the CI and release workflows, the s
 | [`validate-test.yml`](workflows/validate-test.yml) | called by `ci.yml` and `release.yml` | Unit, Postgres and integration suites with `-race` and merged coverage, the 95 % coverage gate, event-schema sync (`schema-gov`), and the e2e suite as a parallel job |
 | [`validate-quality.yml`](workflows/validate-quality.yml) | called by `ci.yml` and `release.yml` | `go mod verify`, the invariant and metric scripts, `go vet`, `golangci-lint`, `go-arch-lint`, Swagger drift, Helm lint and render with kubeconform and promtool, the Helm rules (`test/helm`) |
 | [`changelog-check.yml`](workflows/changelog-check.yml) | pull request touching `internal/`, `api/`, `deploy/` or `cmd/` | Fails when `CHANGELOG.md` has no entry for the change |
-| [`release.yml`](workflows/release.yml) | a `v*` tag, manual (`tag` input) | validate → build (tag matches HEAD, CHANGELOG section exists, `cmd/server` for five platforms) → docker (push, Trivy, SBOM, SLSA provenance, Cosign sign and verify) → **deploy-gate** (Helm `--atomic` to `production`, digest check, rollouts, 2-minute 5xx gate with rollback) → publish the GitHub Release. **A tag deploys to production, pre-release tags included** (see `VERSIONING.md`) |
+| [`release.yml`](workflows/release.yml) | a `v*` tag, manual (`tag` input) | validate → build (tag matches HEAD, CHANGELOG section exists, `cmd/server` for five platforms) → docker (push under a `scan-<sha>` tag only, Trivy, SBOM, SLSA provenance, Cosign sign and verify, **then** the release tags and `latest`) → **deploy-gate** (stable tags only: Helm `--atomic` by digest to `production`, digest check of all three workloads, availability and 2-minute 5xx gate, automatic `helm rollback` on any failure) → publish the GitHub Release. **A stable tag deploys to production; a pre-release tag (`-rc`, `-beta`) is built, scanned, signed and published but not deployed** |
 | [`freeze-watchdog.yml`](workflows/freeze-watchdog.yml) | daily 09:00 UTC, manual | Alerts when an environment's `SCHEMA_FREEZE` variable has been `true` too long. It guards the schema-registration workflow IAM services have; **this repository has no such workflow yet** (Glue registration in CI is LLD rev 0.6 B-70), so today it only reads a variable nothing sets |
 
 ## Scripts (`scripts/`)
@@ -52,13 +52,18 @@ Everything GitHub reads for this repository: the CI and release workflows, the s
 | `GO_PRIVATE_TOKEN` | secret | ci, validate-*, release | Read access to the private `platform-*` modules and the `platform-schemagov` tool (also the Docker build secret `go_private_token`) |
 | `CI_REPO_READ_TOKEN` | secret (optional) | all checkouts | Falls back to `github.token` |
 | `GITHUB_TOKEN` | automatic | ci, release, freeze-watchdog | GHCR login, release creation, step summaries |
-| `KUBECONFIG_B64` | secret | release `deploy-gate` | The production cluster; **the release fails loudly without it** |
+| `KUBECONFIG_B64` | secret | release `deploy-gate` | The production cluster (passed through `env:`, never interpolated into shell text); **the release fails loudly without it** |
 | `PROMETHEUS_URL` | variable | release `deploy-gate` | The 5xx health gate; the release fails without it |
 | `K8S_NAMESPACE` | variable (optional) | release | Default `commercial` |
 | `USAGE_METERING_IRSA_ROLE_ARN`, `USAGE_METERING_POSTGRES_CIDRS` | variables | release | Required: the chart refuses to render prod without them |
+| `USAGE_METERING_OPERATOR_JWT_ISSUER`, `USAGE_METERING_OPERATOR_JWKS_URI` | variables | release | Required: the platform-realm JWT provider for the operator routes (`gateway.operator.jwt`); the chart refuses a staging or prod render without them |
 | `USAGE_METERING_AWS_ENDPOINT_CIDRS`, `USAGE_METERING_VALKEY_CIDRS` | variables (optional) | release | Network policy egress |
 | `SLACK_WEBHOOK_URL` | secret (optional) | freeze-watchdog | Escalation |
 | `SCHEMA_FREEZE` | environment variable | freeze-watchdog | Set to `true` to freeze schema registration (no workflow acts on it here yet) |
+
+## Action pinning
+
+Every action in `workflows/` is pinned to a full commit SHA with the version as a trailing comment (`uses: owner/repo@<sha> # v1.2.3`), so a moved or hijacked tag cannot change what runs with `packages: write`, `id-token: write` or the production kubeconfig. To bump one: resolve the new tag with `gh api repos/OWNER/REPO/commits/<tag> --jq .sha`, replace the SHA and the comment together, and read the action's release notes first. The release also never leaves a vulnerable image tagged: images are pushed under `scan-<sha>`, scanned by digest, and tagged only afterwards.
 
 ## When you change something here
 

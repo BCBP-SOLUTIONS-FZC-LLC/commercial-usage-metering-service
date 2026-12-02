@@ -50,7 +50,8 @@ func (l *Leader) Run(ctx context.Context, lead func(ctx context.Context) error) 
 			if !got {
 				return errNotLeader
 			}
-			return l.hold(ctx, tx, tick, lead)
+			check := func(ctx context.Context) error { _, err := tx.Exec(ctx, `SELECT 1`); return err }
+			return l.hold(ctx, check, tick, lead)
 		})
 		// Not the leader, a failed campaign or a lost lease: try again a tick later.
 		_ = err
@@ -65,8 +66,13 @@ func (l *Leader) Run(ctx context.Context, lead func(ctx context.Context) error) 
 var errNotLeader = errors.New("another worker holds the lease")
 
 // hold runs lead while checking every tick that the holding transaction is
-// alive; a failed check cancels lead.
-func (l *Leader) hold(ctx context.Context, tx pgcommon.Tx, tick time.Duration, lead func(context.Context) error) error {
+// alive; a failed check cancels lead. Each check is bounded by one tick: a
+// network that blackholes would otherwise hang the check for the TCP timeout
+// while the server drops the backend, releases the advisory lock and lets a
+// standby take over, and this process would keep leading beside it (two
+// authors of the render and restore writes). A check that does not answer in
+// a tick is treated as a lost lease.
+func (l *Leader) hold(ctx context.Context, check func(context.Context) error, tick time.Duration, lead func(context.Context) error) error {
 	leadCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	l.onChange(true)
@@ -80,7 +86,10 @@ func (l *Leader) hold(ctx context.Context, tx pgcommon.Tx, tick time.Duration, l
 		case err := <-done:
 			return err
 		case <-t.C:
-			if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
+			cctx, cc := context.WithTimeout(ctx, tick)
+			err := check(cctx)
+			cc()
+			if err != nil {
 				cancel()
 				// The lease may be lost: wait for lead to stop, then report both.
 				return errors.Join(err, <-done)

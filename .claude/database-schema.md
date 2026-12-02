@@ -12,6 +12,8 @@ Database `usage`. Design: LLD §4. Migrations: `internal/adapter/outbound/postgr
    - `000002_platform_tables`: RLS on `pending_audit_entries` and the grants on the library tables
    - `000003_sync_requests` (P4): `tenant_metering.sync_requested_at`, the worker's ENT-I1 sync request (LLD rev 0.6 B-15)
    - `000004_close_inputs` (P5): `tenant_metering.entitlements_read_at`, and `ingest_progress`, global: `usage_app` S, `usage_system` S I U (B-31, B-32)
+   - `000005_retention_and_reconciliation`: `usage_drop_event_partitions`, `reconciliation_runs.last_error`, `period_totals.late_tokens` and `trial_profile` (B-56, B-57, B-62, B-63)
+   - `000006_render_applies_retention`: `GRANT DELETE ON render_applies TO usage_system` (the prune job)
 
 A migration on `origin/main` is never edited (the guard hook blocks it). Add `NNNNNN_<name>.{up,down}.sql`.
 
@@ -50,7 +52,8 @@ The app pool binds the tenant through pgcommon (`set_config('app.tenant_id', …
 | `usage_corrections` | S I, U(`applied_revision`) | S I, U(`applied_revision`) |
 | `idempotency_records` | S I | S I D |
 | `purged_tenants` | S | S I |
-| `render_applies`, `reconciliation_runs` | — | S I U |
+| `render_applies` | — | S I U D (000006: `processed-events-prune` deletes finished rows past 30 days) |
+| `reconciliation_runs` | — | S I U |
 | `reconciliation_findings`, `trial_usage_reports` | — | S I |
 | `outbox_events` | I, S(`ordering_key`, `published_at`), USAGE on `outbox_events_ordering_seq` | S I U D, USAGE on the sequence |
 | `outbox_dead_letters` | — | S I U D |

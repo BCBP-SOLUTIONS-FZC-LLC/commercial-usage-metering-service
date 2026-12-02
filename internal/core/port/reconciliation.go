@@ -85,4 +85,7 @@ type MaintenanceStore interface {
 	DefaultPartitionRows(ctx context.Context) (int64, error)
 	// PruneIdempotency deletes idempotency_records older than retention.
 	PruneIdempotency(ctx context.Context, retention time.Duration) (int64, error)
+	// PruneRenderApplies deletes finished render_applies (not `submitted`)
+	// older than retention.
+	PruneRenderApplies(ctx context.Context, retention time.Duration) (int64, error)
 }

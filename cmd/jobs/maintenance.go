@@ -91,8 +91,17 @@ func runMaintenance(ctx context.Context, job string, pool *pgcommon.Pool, audit 
 			}
 		}
 		fields["processed_events_deleted"] = total
-		n, err := service.NewMaintenanceService(tx, postgres.MaintenanceStore{}, 0, nil).PruneIdempotency(ctx)
+		maint := service.NewMaintenanceService(tx, postgres.MaintenanceStore{}, 0, nil)
+		n, err := maint.PruneIdempotency(ctx)
 		fields["idempotency_records_deleted"] = n
+		if err != nil {
+			return fields, err
+		}
+		// One row per apply to an enforcement point, never read after its
+		// acknowledgement: keep 30 days for diagnosis.
+		days := envx.Int("RENDER_APPLIES_RETENTION_DAYS", 30)
+		n, err = maint.PruneRenderApplies(ctx, time.Duration(days)*24*time.Hour)
+		fields["render_applies_deleted"] = n
 		return fields, err
 	}
 	return fields, fmt.Errorf("unknown maintenance job %q", job)

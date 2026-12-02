@@ -77,19 +77,22 @@ func TestRecord_Capability(t *testing.T) {
 
 func TestRecord_Rejections(t *testing.T) {
 	cases := map[string]func(*domain.RawUsageRecord){
-		"call_id missing":   func(r *domain.RawUsageRecord) { r.CallID = nil },
-		"call_id not uuid":  func(r *domain.RawUsageRecord) { r.CallID = s("x") },
-		"call_id bad chars": func(r *domain.RawUsageRecord) { r.CallID = s("6f9c1b2e-0000-4000-8000-0000000000zz") },
-		"tenant nil uuid":   func(r *domain.RawUsageRecord) { r.TenantID = s("00000000-0000-0000-0000-000000000000") },
-		"negative tokens":   func(r *domain.RawUsageRecord) { r.TokensIn = n(-1) },
-		"tokens missing":    func(r *domain.RawUsageRecord) { r.TokensOut = nil },
-		"no timestamp":      func(r *domain.RawUsageRecord) { r.Timestamp = nil },
-		"bad timestamp":     func(r *domain.RawUsageRecord) { r.Timestamp = s("yesterday") },
-		"no model_profile":  func(r *domain.RawUsageRecord) { r.ModelProfile = s(" ") },
-		"no backend":        func(r *domain.RawUsageRecord) { r.Backend = nil },
-		"call_id not v4":    func(r *domain.RawUsageRecord) { r.CallID = s("6f9c1b2e-0000-7000-8000-0000000000aa") },
-		"tokens_in too big": func(r *domain.RawUsageRecord) { r.TokensIn = n(domain.MaxTokensPerCall + 1) },
-		"tokens_out wraps":  func(r *domain.RawUsageRecord) { r.TokensOut = n(9223372036854775807) },
+		"call_id missing":     func(r *domain.RawUsageRecord) { r.CallID = nil },
+		"call_id not uuid":    func(r *domain.RawUsageRecord) { r.CallID = s("x") },
+		"call_id bad chars":   func(r *domain.RawUsageRecord) { r.CallID = s("6f9c1b2e-0000-4000-8000-0000000000zz") },
+		"tenant nil uuid":     func(r *domain.RawUsageRecord) { r.TenantID = s("00000000-0000-0000-0000-000000000000") },
+		"negative tokens":     func(r *domain.RawUsageRecord) { r.TokensIn = n(-1) },
+		"tokens missing":      func(r *domain.RawUsageRecord) { r.TokensOut = nil },
+		"no timestamp":        func(r *domain.RawUsageRecord) { r.Timestamp = nil },
+		"bad timestamp":       func(r *domain.RawUsageRecord) { r.Timestamp = s("yesterday") },
+		"no model_profile":    func(r *domain.RawUsageRecord) { r.ModelProfile = s(" ") },
+		"no backend":          func(r *domain.RawUsageRecord) { r.Backend = nil },
+		"call_id not v4":      func(r *domain.RawUsageRecord) { r.CallID = s("6f9c1b2e-0000-7000-8000-0000000000aa") },
+		"tokens_in too big":   func(r *domain.RawUsageRecord) { r.TokensIn = n(domain.MaxTokensPerCall + 1) },
+		"tokens_out wraps":    func(r *domain.RawUsageRecord) { r.TokensOut = n(9223372036854775807) },
+		"backend too long":    func(r *domain.RawUsageRecord) { r.Backend = s(strings.Repeat("b", domain.IdentifierMaxLen+1)) },
+		"profile too long":    func(r *domain.RawUsageRecord) { r.ModelProfile = s(strings.Repeat("p", domain.IdentifierMaxLen+1)) },
+		"task_class too long": func(r *domain.RawUsageRecord) { r.TaskClass = s(strings.Repeat("t", domain.TaskClassMaxLen+1)) },
 	}
 	for name, mutate := range cases {
 		raw := validRaw()
@@ -122,4 +125,34 @@ func TestEvaluateAt_ConfiguredWarningPct(t *testing.T) {
 	assert.Equal(t, domain.QuotaWarned, domain.EvaluateAt(domain.CounterState{}, 70, lim(100), 70).Counter.State)
 	assert.Equal(t, domain.QuotaNone, domain.EvaluateAt(domain.CounterState{}, 69, lim(100), 70).Counter.State)
 	assert.Equal(t, domain.QuotaNone, domain.EvaluateAt(domain.CounterState{}, 79, lim(100), 0).Counter.State, "invalid pct falls back to 80")
+}
+
+// MAX_PAST_AGE: a record older than the late-record window can no longer be
+// re-closed, so it is dead-lettered instead of opening an old period.
+func TestRecord_PastAgeClamp(t *testing.T) {
+	p := policy
+	p.MaxPastAge = 360 * time.Hour
+	raw := validRaw()
+	raw.Timestamp = s(now.Add(-361 * time.Hour).Format(time.RFC3339))
+	_, err := p.Validate(raw, now)
+	assert.Equal(t, domain.RejectPastTime, domain.RejectReasonOf(err))
+	raw.Timestamp = s(now.Add(-359 * time.Hour).Format(time.RFC3339))
+	_, err = p.Validate(raw, now)
+	assert.NoError(t, err, "inside MAX_PAST_AGE")
+	_, err = policy.Validate(func() domain.RawUsageRecord {
+		r := validRaw()
+		r.Timestamp = s(now.Add(-8000 * time.Hour).Format(time.RFC3339))
+		return r
+	}(), now)
+	assert.NoError(t, err, "MaxPastAge 0 means no lower bound")
+}
+
+func TestRecord_FreeTextIsCut(t *testing.T) {
+	raw := validRaw()
+	raw.CorrelationID = s(strings.Repeat("c", domain.CorrelationIDMaxLen+50))
+	raw.Residency = s(strings.Repeat("r", domain.ResidencyMaxLen+10))
+	r, err := policy.Validate(raw, now)
+	require.NoError(t, err)
+	assert.Len(t, *r.CorrelationID, domain.CorrelationIDMaxLen)
+	assert.Len(t, *r.Residency, domain.ResidencyMaxLen)
 }

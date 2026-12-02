@@ -611,7 +611,7 @@ func (s *SyncService) RemoveStopped(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("drop check rows: %w", err)
 	}
-	if !s.cfg.RenderEnabled || s.d.Renderer == nil || s.removeBackoff.After(s.cfg.Now()) {
+	if !s.cfg.RenderEnabled || s.d.Renderer == nil || s.inRemoveBackoff() {
 		return nil
 	}
 	var rows []port.SyncRow
@@ -622,7 +622,14 @@ func (s *SyncService) RemoveStopped(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("removal rows: %w", err)
 	}
+	// One failing target must not hold back the others: skip the rest of its
+	// rows this pass, carry on with the other targets, and report the failures.
+	failedTargets := map[domain.RenderTarget]bool{}
+	var failures []error
 	for _, r := range rows {
+		if failedTargets[r.Target] {
+			continue
+		}
 		rev, err := s.d.Renderer.Remove(ctx, r.Target, r.TenantID)
 		if errors.Is(err, port.ErrTargetNotConfigured) {
 			continue
@@ -632,16 +639,30 @@ func (s *SyncService) RemoveStopped(ctx context.Context) error {
 		}
 		if err != nil {
 			s.d.Observer.RenderApply(r.Target, "failed")
-			s.removeBackoff = s.cfg.Now().Add(30 * time.Second)
-			return fmt.Errorf("remove %s from %s: %w", r.TenantID, r.Target, err)
+			s.setRemoveBackoff(s.cfg.Now().Add(30 * time.Second))
+			failedTargets[r.Target] = true
+			failures = append(failures, fmt.Errorf("remove %s from %s: %w", r.TenantID, r.Target, err))
+			continue
 		}
 		if err := s.d.Tx.RunInTx(ctx, func(ctx context.Context) error {
 			return s.d.Store.DeleteSyncRow(ctx, r.TenantID, r.Target)
 		}); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
+}
+
+func (s *SyncService) inRemoveBackoff() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.removeBackoff.After(s.cfg.Now())
+}
+
+func (s *SyncService) setRemoveBackoff(t time.Time) {
+	s.mu.Lock()
+	s.removeBackoff = t
+	s.mu.Unlock()
 }
 
 // ── API sampling (§8.2) ───────────────────────────────────────────────────

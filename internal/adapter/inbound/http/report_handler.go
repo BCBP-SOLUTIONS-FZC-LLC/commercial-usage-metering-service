@@ -168,10 +168,22 @@ func trialReportHandler(cfg OperatorConfig) gin.HandlerFunc {
 	}
 }
 
+// csvSafe neutralises spreadsheet formula injection: a text cell that starts
+// with =, +, -, @, tab or CR would be executed by Excel or Sheets when an
+// operator opens the export, so it is prefixed with an apostrophe. The values
+// come from Entitlements and IAM, not from users, but an export that is opened
+// in a spreadsheet should not depend on that.
+func csvSafe(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
+}
+
 func trialCSVRow(r domain.TrialRow) []string {
 	profile, converted := "", ""
 	if r.TrialProfile != nil {
-		profile = *r.TrialProfile
+		profile = csvSafe(*r.TrialProfile)
 	}
 	if r.ConvertedAt != nil {
 		converted = r.ConvertedAt.UTC().Format(time.RFC3339)
@@ -187,7 +199,7 @@ func trialCSVRow(r domain.TrialRow) []string {
 	}
 	byBackend, _ := json.Marshal(ordered)
 	i := func(v int64) string { return strconv.FormatInt(v, 10) }
-	return []string{r.TenantID, r.PlanCode, profile, i(r.TrialTokensTotal), i(r.TrialProfileTokensUsed), i(r.AddonTokensUsed),
+	return []string{csvSafe(r.TenantID), csvSafe(r.PlanCode), profile, i(r.TrialTokensTotal), i(r.TrialProfileTokensUsed), i(r.AddonTokensUsed),
 		strconv.FormatBool(r.SecondAllocation), i(r.TokensAfterBoundary), strconv.FormatBool(r.AddonsExhaustedBeforeConversion),
 		converted, string(byBackend)}
 }

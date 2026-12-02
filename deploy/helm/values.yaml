@@ -81,7 +81,10 @@ istio:
 # ── Workloads (LLD §13.1, §13.2) ─────────────────────────────────────────
 api:
   replicas: 2
-  terminationGracePeriodSeconds: 45
+  # preStop sleep (5 s) + the app's drain (HTTP 30 s, then the consumers, outbox
+  # runner, audit drainer and pool close, up to 10 s more) must fit, or in-flight
+  # work is SIGKILLed.
+  terminationGracePeriodSeconds: 75
   preStopSleepSeconds: 5
   autoscaling:
     enabled: true

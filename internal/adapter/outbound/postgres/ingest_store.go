@@ -101,7 +101,7 @@ func (IngestStore) PeriodFor(ctx context.Context, tenantID string, at, now time.
 	if err != nil {
 		return port.PeriodRef{}, err
 	}
-	ref, err := findPeriod(ctx, tx, tenantID, at)
+	ref, err := findPeriodShared(ctx, tx, tenantID, at)
 	if err == nil || !errors.Is(err, pgcommon.ErrNoRows) {
 		return ref, err
 	}
@@ -138,16 +138,30 @@ func (IngestStore) PeriodFor(ctx context.Context, tenantID string, at, now time.
 		tenantID, start, end, month.Start, string(status)); err != nil {
 		return port.PeriodRef{}, fmt.Errorf("create period: %w", err)
 	}
-	return findPeriod(ctx, tx, tenantID, at)
+	return findPeriodShared(ctx, tx, tenantID, at)
+}
+
+// findPeriodShared is findPeriod for the ingest path: it takes the period row
+// FOR SHARE, so a close in flight (which holds it FOR UPDATE, close_store
+// Snapshot) finishes first and ingest re-reads the committed status. Without
+// it, ingest could read `closing`, store the record on time, and increment a
+// counter after the close committed: the tokens would be in no period_totals
+// revision and never marked late. Lock order stays period then counters on
+// both sides. Concurrent ingests share the lock.
+func findPeriodShared(ctx context.Context, tx pgcommon.Tx, tenantID string, at time.Time) (port.PeriodRef, error) {
+	return scanPeriod(tx.QueryRow(ctx, `SELECT period_start, period_end, kind::text, status::text FROM usage_periods
+		WHERE tenant_id = $1 AND period_start <= $2 AND period_end > $2 FOR SHARE`, tenantID, at))
 }
 
 func findPeriod(ctx context.Context, tx pgcommon.Tx, tenantID string, at time.Time) (port.PeriodRef, error) {
+	return scanPeriod(tx.QueryRow(ctx, `SELECT period_start, period_end, kind::text, status::text FROM usage_periods
+		WHERE tenant_id = $1 AND period_start <= $2 AND period_end > $2`, tenantID, at))
+}
+
+func scanPeriod(row pgcommon.Row) (port.PeriodRef, error) {
 	var ref port.PeriodRef
 	var kind, status string
-	err := tx.QueryRow(ctx, `SELECT period_start, period_end, kind::text, status::text FROM usage_periods
-		WHERE tenant_id = $1 AND period_start <= $2 AND period_end > $2`, tenantID, at).
-		Scan(&ref.Period.Start, &ref.Period.End, &kind, &status)
-	if err != nil {
+	if err := row.Scan(&ref.Period.Start, &ref.Period.End, &kind, &status); err != nil {
 		return port.PeriodRef{}, err
 	}
 	ref.Period.Start, ref.Period.End = ref.Period.Start.UTC(), ref.Period.End.UTC()

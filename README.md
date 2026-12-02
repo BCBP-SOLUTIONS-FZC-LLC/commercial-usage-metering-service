@@ -231,7 +231,7 @@ Events are plain envelopes (platform-events), Glue-framed outside dev, with an `
 | `partition-maintenance` | `0 1 * * *` | Create `usage_events` partitions (this month + 3), drop those past `RAW_USAGE_RETENTION_MONTHS` (13) |
 | `trial-usage-report` | `0 5 * * *` | Build the UM-O6 report for a fully closed month |
 | `outbox-prune` | `0 2 * * *` | Delete published `outbox_events` older than 8 days |
-| `processed-events-prune` | `30 2 * * *` | Delete `processed_events` older than 14 days per consumer, and `idempotency_records` older than 24 h |
+| `processed-events-prune` | `30 2 * * *` | Delete `processed_events` older than 14 days per consumer, `idempotency_records` older than 24 h, and finished `render_applies` older than `RENDER_APPLIES_RETENTION_DAYS` (30) |
 
 Each close job writes one AL-5 entry per run and pushes its metrics to the Pushgateway at the end.
 
@@ -382,7 +382,7 @@ aws sqs receive-message --queue-url http://localhost:4571/000000000000/gateway-u
 | Nothing arrives in `gateway-usage-q` | The message lacks the `EventType` attribute (the subscription filters on it), or the topic is not `gateway-events` |
 | The record goes to the DLQ with reason `decode` | The body is not an envelope (a bare record or array); the library parses an envelope only |
 | Reason `invalid` | A non-UUID envelope `id`, a record without `payer` while `INGEST_REQUIRE_PAYER=true`, or a record `tenant_id` that differs from the envelope's |
-| Reason `future_time_clamp` | A `timestamp` more than `MAX_FUTURE_SKEW` (300 s) ahead |
+| Reason `future_time_clamp` / `past_time_clamp` | A `timestamp` more than `MAX_FUTURE_SKEW` (300 s) ahead, or older than `MAX_PAST_AGE` (360 h) |
 | Counters do not move, no error | The `id` was already claimed (the inbox skipped a duplicate) or the `call_id` already exists for that month (UE-1) |
 | `outbox_events` rows stay unpublished | No `SNS_TOPIC_USAGE_EVENTS_ARN` (in dev the runner then publishes nowhere and marks them published) |
 | `/readyz` is `503` on ingest | `gateway-usage-q` is unreachable or has no DLQ (a `RedrivePolicy` is required at start) |
@@ -426,7 +426,7 @@ Defaults and the full list: LLD §12 and `.env-example`. The main ones:
 | `SNS_TOPIC_USAGE_EVENTS_ARN` / `GLUE_REGISTRY` | — / `usage-events` | Produced events (required outside dev) |
 | `GATEWAY_USAGE_QUEUE_URL` | — | The feed queue (ingest, and the close job's drained check) |
 | `ENTITLEMENT_USAGE_QUEUE_URL` / `TENANT_USAGE_QUEUE_URL` / `MEMBERSHIP_USAGE_QUEUE_URL` | — | The api's envelope consumers (required outside dev) |
-| `INGEST_WORKERS` / `MAX_FUTURE_SKEW` / `INGEST_REQUIRE_PAYER` / `TASK_CLASS_MAP` | `2` / `300s` / `false` / empty | Feed consumer concurrency, the future-time bound, payer strictness (turn on when the AI team goes live), the `model_profile → task_class` map |
+| `INGEST_WORKERS` / `MAX_FUTURE_SKEW` / `MAX_PAST_AGE` / `INGEST_REQUIRE_PAYER` / `TASK_CLASS_MAP` | `2` / `300s` / `360h` / `false` / empty | Feed consumer concurrency, the future-time bound, the past-age bound (older records are dead-lettered `past_time_clamp`: past the late-record window they cannot be re-closed), payer strictness (turn on when the AI team goes live), the `model_profile → task_class` map |
 | `SQS_MAX_RECEIVE_COUNT` / `SQS_VISIBILITY_TIMEOUT` / `SQS_QUEUE_DEPTH_INTERVAL` | `4` / `60s` (ingest) / `0` | Consumer DLQ forwarding threshold, visibility window, the queue-depth sampler |
 | `QUOTA_WARNING_PCT` / `FEATURE_QUOTA_EVENTS` | `80` / `true` | Warning threshold; quota events on or off |
 | `FEATURE_CONVERSION_RESET` | `true` | **Must equal Entitlements'**: reset at the `TenantConverted` moment |
@@ -440,7 +440,7 @@ Defaults and the full list: LLD §12 and `.env-example`. The main ones:
 | `LATE_RECORD_REVISION_WINDOW` / `SETTLEMENT_MAX_INGEST_LAG` / `SETTLEMENT_CALLER_PRINCIPAL` | `336h` / `120s` / the Entitlements principal | Late re-close window, UM-I2 lag bound and admitted caller |
 | `INTERNAL_READ_PRINCIPALS` | Entitlements, Billing | Callers admitted to UM-I1 |
 | `RECON_SOURCE_BUCKET` / `RECON_CSV_COLUMNS` / `PROVIDER_MODEL_MAP` / `RECON_DELTA_PCT` / `RECON_DELTA_TOKENS` / `RECON_RUN_TIMEOUT` | — / Finance's layout / `{}` / `2` / `1000000` / `10m` | Reconciliation (unset bucket: UM-O2 refuses every source) |
-| `RAW_USAGE_RETENTION_MONTHS` | `13` | `usage_events` partitions kept (minimum 4) |
+| `RAW_USAGE_RETENTION_MONTHS` / `RENDER_APPLIES_RETENTION_DAYS` | `13` / `30` | `usage_events` partitions kept (minimum 4); how long finished `render_applies` rows are kept |
 | `AUDIT_LOG_BASE_URL` / `AUDIT_SOURCE_SERVICE` / `AUDIT_DELIVERY_INTERVAL` | — / this service / `5s` | AL-5 delivery (unset: entries wait in `pending_audit_entries`) |
 | `PUSHGATEWAY_URL` | — | CronJobs push their metrics here at the end of a run |
 | `OUTBOX_POLL_INTERVAL` etc. | 500 ms | platform-events' own outbox names |
