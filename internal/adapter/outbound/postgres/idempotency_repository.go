@@ -8,7 +8,6 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/inbox"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
 )
@@ -43,7 +42,7 @@ func (r *IdempotencyRepository) Prune(ctx context.Context, retention time.Durati
 func (r *IdempotencyRepository) ProcessOnce(ctx context.Context, eventID, eventType string, fn func(ctx context.Context) error) (bool, error) {
 	ran := false
 	env := events.Envelope[json.RawMessage]{ID: eventID, Type: eventType}
-	err := r.store.Process(ctx, env, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.store.Process(ctx, env, func(ctx context.Context, tx pgcommon.Tx) error {
 		ran = true
 		return fn(WithTx(ctx, tx))
 	})

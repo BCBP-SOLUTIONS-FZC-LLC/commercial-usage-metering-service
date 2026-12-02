@@ -3,9 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
@@ -25,7 +24,7 @@ func (QueryStore) ViewInputs(ctx context.Context, tenantID string, now time.Time
 	}
 	in := domain.UsageViewInputs{TenantID: tenantID}
 	ref, err := findPeriod(ctx, tx, tenantID, now)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return in, false, nil
 	}
 	if err != nil {
@@ -38,7 +37,7 @@ func (QueryStore) ViewInputs(ctx context.Context, tenantID string, now time.Time
 	var plan, tier, trial *string
 	err = tx.QueryRow(ctx, `SELECT entitlement_version, effective_limits::text, plan_code, trial_profile, model_tier
 		FROM tenant_metering WHERE tenant_id = $1`, tenantID).Scan(&version, &limits, &plan, &trial, &tier)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return in, false, nil
 	}
 	if err != nil {
@@ -199,7 +198,7 @@ func (s QueryStore) MonthView(ctx context.Context, tenantID string, month time.T
 const driftSelect = `SELECT s.tenant_id::text, s.target::text, s.desired_version, s.acked_version, s.desired_at, s.frozen,
 	s.attempts, s.last_error, s.mismatch_since FROM limit_sync_state s`
 
-func scanDrift(rows pgx.Rows, err error) ([]port.DriftRow, error) {
+func scanDrift(rows pgcommon.Rows, err error) ([]port.DriftRow, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +236,7 @@ func (QueryStore) Correction(ctx context.Context, tenantID, id string) (*domain.
 	var res string
 	err = tx.QueryRow(ctx, `SELECT period_start, resource::text, delta, applied_revision FROM usage_corrections
 		WHERE correction_id = $1 AND tenant_id = $2`, id, tenantID).Scan(&c.PeriodStart, &res, &c.Delta, &c.AppliedRevision)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -264,7 +263,7 @@ func (QueryStore) InsertCorrection(ctx context.Context, c domain.Correction) (bo
 	var applied *int
 	err = tx.QueryRow(ctx, `SELECT applied_revision FROM usage_corrections WHERE correction_id = $1 AND tenant_id = $2`,
 		c.ID, c.TenantID).Scan(&applied)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return false, nil, domain.ErrInvalidCorrection // the id exists under another tenant
 	}
 	return false, applied, err

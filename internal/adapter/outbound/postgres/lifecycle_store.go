@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
@@ -101,7 +100,7 @@ func (LifecycleStore) SplitAtConversion(ctx context.Context, tenantID string, at
 	}
 	ref, err := findPeriodForUpdate(ctx, tx, tenantID, at)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, pgcommon.ErrNoRows):
 	case err != nil:
 		return err
 	case ref.Period.Start.Equal(at), ref.Status == domain.PeriodClosed, ref.Period.Kind != domain.PeriodMonthly:
@@ -134,7 +133,7 @@ func (LifecycleStore) SplitAtConversion(ctx context.Context, tenantID string, at
 	return err
 }
 
-func findPeriodForUpdate(ctx context.Context, tx pgx.Tx, tenantID string, at time.Time) (port.PeriodRef, error) {
+func findPeriodForUpdate(ctx context.Context, tx pgcommon.Tx, tenantID string, at time.Time) (port.PeriodRef, error) {
 	var ref port.PeriodRef
 	var kind, status string
 	err := tx.QueryRow(ctx, `SELECT period_start, period_end, kind::text, status::text FROM usage_periods

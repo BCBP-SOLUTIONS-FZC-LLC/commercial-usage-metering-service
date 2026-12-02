@@ -24,7 +24,7 @@ linters:
       - path: '_test\.go'
         linters:
           - forbidigo
-        text: 'pgconn\.PgError'  # tests build fake Postgres errors
+        text: 'pgconn\.PgError|pgx\.|pgxpool\.|pgconn\.'  # tests build fake Postgres errors and use the driver
       - path: '_test\.go'
         linters:
           - revive
@@ -73,6 +73,8 @@ linters:
           msg: "no direct pgx/pgconn connect or config parse; use pgcommon.NewPool and pgcommon.Config"
         - pattern: 'pgconn\.PgError$'
           msg: "classify errors with pgcommon.Is* / pgcommon.SQLState, not *pgconn.PgError"
+        - pattern: '(pgx\.(Tx|Rows|Row|TxOptions|ErrNoRows)|pgxpool\.Conn|pgconn\.ConnectError)$'
+          msg: "use pgcommon.Tx / Rows / Row / TxOptions / ErrNoRows / Conn and pgcommon.IsUnavailable, not the pgx types"
         - pattern: 'stdlib\.(OpenDB|OpenDBFromPool|RegisterConnConfig)$'
           msg: "no database/sql bridge; use pgcommon"
         - pattern: '\.Acquire$'

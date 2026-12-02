@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
-	"github.com/jackc/pgx/v5"
 )
 
 // leaderLockKey is the advisory lock of the worker (LLD §3): one active
@@ -43,7 +42,7 @@ func NewLeader(pool *pgcommon.Pool, leaseTTL time.Duration, onChange func(bool))
 func (l *Leader) Run(ctx context.Context, lead func(ctx context.Context) error) error {
 	tick := l.leaseTTL / 3
 	for ctx.Err() == nil {
-		err := l.pool.WithTx(ctx, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		err := l.pool.WithTx(ctx, pgcommon.TxOptions{}, func(ctx context.Context, tx pgcommon.Tx) error {
 			var got bool
 			if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext($1))`, leaderLockKey).Scan(&got); err != nil {
 				return err
@@ -67,7 +66,7 @@ var errNotLeader = errors.New("another worker holds the lease")
 
 // hold runs lead while checking every tick that the holding transaction is
 // alive; a failed check cancels lead.
-func (l *Leader) hold(ctx context.Context, tx pgx.Tx, tick time.Duration, lead func(context.Context) error) error {
+func (l *Leader) hold(ctx context.Context, tx pgcommon.Tx, tick time.Duration, lead func(context.Context) error) error {
 	leadCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	l.onChange(true)
@@ -83,8 +82,8 @@ func (l *Leader) hold(ctx context.Context, tx pgx.Tx, tick time.Duration, lead f
 		case <-t.C:
 			if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
 				cancel()
-				<-done
-				return err
+				// The lease may be lost: wait for lead to stop, then report both.
+				return errors.Join(err, <-done)
 			}
 		}
 	}

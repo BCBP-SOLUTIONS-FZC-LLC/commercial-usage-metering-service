@@ -43,35 +43,17 @@ const NilTenant = "00000000-0000-0000-0000-000000000000"
 // is present. The HTTP adapter supplies it (from x-tenant-id or the path id).
 type TenantProvider func(ctx context.Context) (tenantID string, ok bool)
 
-// StatementTimeout returns the statement timeout for a pool. PG_STATEMENT_TIMEOUT
-// is parsed by pgcommon.ConfigFromEnv (the platform's own reader, which also
-// reports a malformed value as a warning); a service-specific key, such as
-// PG_JOB_STATEMENT_TIMEOUT, which pgcommon does not know, is read as a Go
-// duration. An unset, malformed or non-positive value gives def.
-func StatementTimeout(key string, def time.Duration) time.Duration {
-	if key == EnvStatementTimeout {
-		if cfg, _ := pgcommon.ConfigFromEnv(); cfg.StatementTimeout > 0 {
-			return cfg.StatementTimeout
-		}
-		return def
-	}
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-	}
-	return def
-}
-
-// baseConfig applies the pgcommon env defaults (PG_MAX_CONNS, …) and then this
-// service's settings. PgBouncer transaction mode everywhere (LLD §4): GUCs are
-// set with set_config(…, true) inside each transaction.
-func baseConfig(dsn, poolName string, timeout time.Duration, log Log) pgcommon.Config {
-	cfg := EnvConfig(log)
-	cfg.DSN = dsn
+// baseConfig applies this service's settings to cfg, which came from
+// pgcommon's environment reader (PG_MAX_CONNS, PG_STATEMENT_TIMEOUT, …).
+// PgBouncer transaction mode everywhere (LLD §4): GUCs are set with
+// set_config(…, true) inside each transaction. An unset statement timeout
+// takes def.
+func baseConfig(cfg pgcommon.Config, poolName string, def time.Duration, log Log) pgcommon.Config {
 	cfg.PoolName = poolName
 	cfg.PGBouncerMode = true
-	cfg.StatementTimeout = timeout
+	if cfg.StatementTimeout <= 0 {
+		cfg.StatementTimeout = def
+	}
 	cfg.Logger = NewLoggerAdapter(log)
 	// Query, batch and copy spans export through gincommon's TracerProvider,
 	// the same one as the HTTP spans.
@@ -79,10 +61,21 @@ func baseConfig(dsn, poolName string, timeout time.Duration, log Log) pgcommon.C
 	return cfg
 }
 
-// malformed PG_MAX_CONNS) falls back to pgcommon's default; it is logged, not
-// silently dropped.
-func EnvConfig(log Log) pgcommon.Config {
-	cfg, warnings := pgcommon.ConfigFromEnv()
+// BaseConfig is baseConfig for the other pool packages (syspool).
+func BaseConfig(cfg pgcommon.Config, poolName string, def time.Duration, log Log) pgcommon.Config {
+	return baseConfig(cfg, poolName, def, log)
+}
+
+// EnvConfig reads the standard PG_* and DATABASE_URL variables through
+// pgcommon. A rejected setting (for example a malformed PG_MAX_CONNS) falls
+// back to pgcommon's default; it is logged, not silently dropped.
+func EnvConfig(log Log) pgcommon.Config { return EnvConfigWith(pgcommon.EnvKeys{}, log) }
+
+// EnvConfigWith is EnvConfig reading the variables named by keys, for a pool
+// configured separately from the first (the system pool's DATABASE_SYSTEM_URL
+// and its own statement timeout).
+func EnvConfigWith(keys pgcommon.EnvKeys, log Log) pgcommon.Config {
+	cfg, warnings := pgcommon.ConfigFromEnvWith(keys)
 	if log != nil {
 		for _, w := range warnings {
 			log.Warn("postgres: configuration warning", map[string]interface{}{"key": w.Key, "reason": w.Reason})
@@ -95,7 +88,8 @@ func EnvConfig(log Log) pgcommon.Config {
 // tenants for every transaction. A context with no tenant, or with the nil
 // UUID, binds none, so RLS admits no row (fail closed).
 func AppPoolConfig(dsn string, tenants TenantProvider, log Log) pgcommon.Config {
-	cfg := baseConfig(dsn, "app", StatementTimeout(EnvStatementTimeout, defaultStatementTimeout), log)
+	cfg := baseConfig(EnvConfig(log), "app", defaultStatementTimeout, log)
+	cfg.DSN = dsn
 	cfg.GUCProvider = func(ctx context.Context) (pgdomain.GUCSet, bool) {
 		if tenants == nil {
 			return pgdomain.GUCSet{}, false

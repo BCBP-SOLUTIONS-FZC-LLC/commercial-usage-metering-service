@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
@@ -62,7 +61,7 @@ func (CloseStore) ClosingPeriods(ctx context.Context, before time.Time, after po
 		ORDER BY tenant_id, period_start LIMIT $4`, before, after.TenantID, after.PeriodStart, limit))
 }
 
-func scanKeys(rows pgx.Rows, err error) ([]port.PeriodKey, error) {
+func scanKeys(rows pgcommon.Rows, err error) ([]port.PeriodKey, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +133,7 @@ func (cs CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.Clo
 	err = tx.QueryRow(ctx, `SELECT period_start, period_end, kind::text, status::text, close_revision, close_run_id::text
 		FROM usage_periods WHERE tenant_id = $1 AND period_start = $2 FOR UPDATE`, key.TenantID, key.PeriodStart).
 		Scan(&s.Period.Start, &s.Period.End, &kind, &status, &s.Revision, &s.RunID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return s, nil
 	}
 	if err != nil {
@@ -190,7 +189,7 @@ func (cs CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.Clo
 			entitlements_read_at, converted_at, last_trial_profile
 		FROM tenant_metering WHERE tenant_id = $1`, key.TenantID).
 		Scan(&version, &limits, &plan, &currentTrial, &trial, &tier, &s.ReadAt, &convertedAt, &lastTrial)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !errors.Is(err, pgcommon.ErrNoRows) {
 		return s, err
 	}
 	// B-63: the conversion moment fixes whether this period was trial.
@@ -226,7 +225,7 @@ func (cs CloseStore) Snapshot(ctx context.Context, key port.PeriodKey) (port.Clo
 		WHERE tenant_id = $1 AND period_start = $2 ORDER BY revision DESC LIMIT 1`, key.TenantID, key.PeriodStart).
 		Scan(&total, &base, &in.CapacityAtClose, &lastLimits, &lastLate)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, pgcommon.ErrNoRows):
 	case err != nil:
 		return s, err
 	default:
@@ -501,7 +500,7 @@ func (IdempotencyStore) Lookup(ctx context.Context, key string) ([]byte, int, []
 	var body string
 	err = tx.QueryRow(ctx, `SELECT request_hash, status_code, response::text FROM idempotency_records
 		WHERE key = $1 AND created_at > now() - interval '24 hours'`, key).Scan(&hash, &status, &body)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgcommon.ErrNoRows) {
 		return nil, 0, nil, false, nil
 	}
 	if err != nil {

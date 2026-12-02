@@ -107,7 +107,7 @@ func run(job string) error {
 		}
 	}()
 	openCtx, cancelOpen := context.WithTimeout(ctx, 15*time.Second)
-	pool, err := syspool.New(openCtx, postgres.StatementTimeout("PG_JOB_STATEMENT_TIMEOUT", 30*time.Second), log)
+	pool, err := syspool.New(openCtx, postgres.EnvJobStatementTimeout, 30*time.Second, log)
 	cancelOpen()
 	if err != nil {
 		return fmt.Errorf("open system pool: %w", err)

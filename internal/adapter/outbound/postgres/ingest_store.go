@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
@@ -103,7 +102,7 @@ func (IngestStore) PeriodFor(ctx context.Context, tenantID string, at, now time.
 		return port.PeriodRef{}, err
 	}
 	ref, err := findPeriod(ctx, tx, tenantID, at)
-	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
+	if err == nil || !errors.Is(err, pgcommon.ErrNoRows) {
 		return ref, err
 	}
 
@@ -142,7 +141,7 @@ func (IngestStore) PeriodFor(ctx context.Context, tenantID string, at, now time.
 	return findPeriod(ctx, tx, tenantID, at)
 }
 
-func findPeriod(ctx context.Context, tx pgx.Tx, tenantID string, at time.Time) (port.PeriodRef, error) {
+func findPeriod(ctx context.Context, tx pgcommon.Tx, tenantID string, at time.Time) (port.PeriodRef, error) {
 	var ref port.PeriodRef
 	var kind, status string
 	err := tx.QueryRow(ctx, `SELECT period_start, period_end, kind::text, status::text FROM usage_periods
