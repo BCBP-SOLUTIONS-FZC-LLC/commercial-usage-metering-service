@@ -1,16 +1,40 @@
-# Version control
+# =============================================================================
+# commercial-usage-metering .dockerignore
+#
+# The build context is the repo root and the Dockerfile runs `COPY . .` then
+# builds the five commands (server, migrate, ingest, worker, jobs). So the
+# context must hold exactly what `go build` needs, and nothing else:
+#   * go.mod / go.sum, cmd/, internal/ (with its //go:embed files: the SQL
+#     migrations and the JSON schemas), api/ (asyncapi.yaml is embedded) and
+#     docs/swagger/ (imported by cmd/server for the Swagger UI);
+#   * NOT secrets, tests, docs, the chart, scripts, tooling config or anything
+#     already built on the host.
+# Smaller context = faster, more cacheable builds, and no secret or stale
+# artifact can leak into a layer. The Dockerfile's `COPY --link . .` layer is
+# keyed on this set: an unrelated file change should not bust the cache.
+# Verify what is sent with: see "Checking the context" at the bottom.
+# =============================================================================
+
+# ── Version control ──────────────────────────────────────────────────────────
 .git
 .gitignore
+.gitattributes
+.githooks/
+.github/
 
-# Environment files — never bake secrets into the image
+# ── Secrets and local configuration: never bake into the image ───────────────
+# The private-module token is passed as a BuildKit secret, never as a file.
 .env
 .env.*
+.env-example
 *.env
 .go_private_token
 
-# Development tooling and docs
+# ── Development tooling and docs (not needed to compile) ─────────────────────
 .claude/
 docs/
+# docs/swagger/ IS compiled in (cmd/server imports it): re-include it after the
+# docs/ rule above (Docker applies patterns in order; the last match wins).
 !docs/swagger/
 deploy/
 scripts/
@@ -18,31 +42,69 @@ scripts/
 ARCHITECTURE.md
 README.md
 CHANGELOG.md
+CONTRIBUTING.md
+VERSIONING.md
+Makefile
+.golangci.yml
+.go-arch-lint.yml
+.trivyignore
+.docker-digests
+.dockerignore
 
-# Local compose (host-only)
+# ── Local compose (host-only) ────────────────────────────────────────────────
 docker-compose.yml
 docker-compose.pro.yml
 
-# Test artefacts
+# ── Test artefacts ───────────────────────────────────────────────────────────
 test/
+**/*_test.go
+**/testdata/
 coverage.out
 coverage.html
+coverage.*
 *.coverprofile
-**/*_test.go
+profile.cov
+*.out
 
-# Build artefacts already compiled outside Docker
+# ── Build artefacts already compiled outside Docker ──────────────────────────
 bin/
 .coverage/
+# Root-level binaries from `go build ./cmd/<name>` run without -o.
+/server
+/ingest
+/worker
+/jobs
+/migrate
+# Release binaries and supply-chain files written to the working directory.
+/commercial-usage-metering_*
+/release-asset.name
+sbom-*
+provenance-*
 
-# IDE and OS noise
+# ── Go tool cache and workspace files ────────────────────────────────────────
+vendor/
+go.work
+go.work.sum
+
+# ── Scratch (CI stages schema copies here) ───────────────────────────────────
+.tmp/
+.tmp-*
+*.log
+
+# ── IDE and OS noise ─────────────────────────────────────────────────────────
 .idea/
 .vscode/
 *.DS_Store
 *.swp
 *.swo
+*~
 
-# Go tool cache (not needed in image)
-vendor/
-
-# Staged schema copies (CI only)
-.tmp/
+# =============================================================================
+# Checking the context
+#   A throwaway Dockerfile that copies the context and lists it:
+#     printf 'FROM alpine\nCOPY . /ctx\nRUN find /ctx -type f | sort > /files\n' > /tmp/ctx.Dockerfile
+#     docker build -f /tmp/ctx.Dockerfile -t ctx-check . && docker run --rm ctx-check cat /files
+#   Expect: go.mod, go.sum, api/, cmd/, internal/ (non-test .go, migrations/,
+#   schemas/), docs/swagger/. Anything else is a candidate for this file.
+#   `go build ./...` inside such a container must still succeed.
+# =============================================================================
