@@ -99,4 +99,14 @@ Agents (read-only), run before a PR with a diff file (`git diff main...HEAD > <s
 - **`docs-consistency-reviewer`**: docs against code and each other.
 - **`contract-checker`**: this service's contracts against Entitlements, IAM, the AI team, Platform edge, Billing and Audit Log.
 
-Reference files: [`docs/errors.md`](../docs/errors.md) (the error catalog), [`ARCHITECTURE.md`](../ARCHITECTURE.md), [`docs/runbooks/`](../docs/runbooks/README.md) (P8: one per alert, escalation), [`database-schema.md`](database-schema.md) (P1: roles, RLS, grant matrix, DB-enforced invariants, partitions; P4: limit path; P5: period close; P6: tenant and operator routes, AL-5; P7: reconciliation, trial report, partitions, pruning). More (key files, API and events, flows, operations) are added as the phases that need them land.
+Reference files (read the one that applies before changing code):
+
+| File | What it holds |
+|---|---|
+| [`architecture.md`](architecture.md) | The package tree with each file's purpose, the layer rules and the pools |
+| [`key-files.md`](key-files.md) | The critical files and what to know before touching them |
+| [`api-caching-events.md`](api-caching-events.md) | Routes, authorization, status codes, "no cache of our own", consumed and produced events |
+| [`request-flows.md`](request-flows.md) | Ingest, quota, limit path, add-on accounting, close, settlement, conversion, reconciliation, concurrency, retention |
+| [`operations.md`](operations.md) | Security, SLOs, metrics and alerts (with runbooks), configuration, deployment, testing, integration points |
+| [`database-schema.md`](database-schema.md) | Roles, RLS, the grant matrix, DB-enforced invariants, partitions, per-phase table use |
+| [`../docs/errors.md`](../docs/errors.md), [`../ARCHITECTURE.md`](../ARCHITECTURE.md), [`../docs/runbooks/`](../docs/runbooks/README.md) | The error catalog; the architecture with diagrams; one runbook per alert and the escalation |

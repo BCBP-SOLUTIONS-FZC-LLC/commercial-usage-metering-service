@@ -17,6 +17,11 @@ This service has never been deployed to any environment: there is no released ve
 - **platform-gincommon gaps (reported, not worked around).** Error responses never carry `tenantId` (gincommon takes it only from its verified `RequestContext`, and this service reads `x-tenant-id` itself); the `swag` spec is Swagger 2.0 and cannot take gincommon's OpenAPI 3 `problem.OpenAPIComponents()`, so error responses are not yet in the spec; there is no Pushgateway helper, so `metrics/push.go` keeps the one direct `client_golang` use.
 - **Not run:** `scripts/init-floci.sh` was changed for the `gateway-events` topic and the filter but not run against floci.
 
+### Added (2026-12-02 — the `.claude` agent notes)
+
+- **Five reference notes under `.claude/`**, the set `CLAUDE.md` and the build plan always named: `architecture.md` (the package tree with each file's purpose, layer rules, pools), `key-files.md` (the critical files and what to know before touching them), `api-caching-events.md` (routes, authorization, status codes, "no cache of our own", consumed and produced events), `request-flows.md` (ingest, quota, limit path, add-on accounting, close, settlement, conversion, reconciliation, concurrency, retention) and `operations.md` (security, SLOs, the 26 metrics and the alerts with their runbooks, configuration, deployment, testing, integration points). `CLAUDE.md` now indexes them.
+- **Agents:** `invariant-reviewer` gains "How to check" and a severity scale and its invariant numbering is fixed (it had a stray `15a`); `docs-consistency-reviewer` also checks the new notes, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `VERSIONING.md` and the `.github` and `.githooks` READMEs.
+
 ### Changed (2026-12-02 — git hooks: guards, a commit-msg hook and a README)
 
 - **`pre-commit`** now refuses a commit on `main` (`ALLOW_COMMIT_ON_MAIN=1` overrides), a staged `.env` or `.go_private_token`, and a change to a migration already on `origin/main`; it runs `arch-lint`, `invariant-checks` and `check-metrics` besides `tidy`, `fmt-check`, `lint` and the Swagger drift check; it skips the Go gates for a docs-only commit; and it reminds you of the CHANGELOG when production code is staged without it. About 15 seconds with Go changes.

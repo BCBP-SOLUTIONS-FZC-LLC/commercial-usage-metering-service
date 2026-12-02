@@ -45,15 +45,28 @@ Ground truth, read the relevant parts before judging:
 13. **Migrations (§4.4).** A migration on main is never edited; add a new one. Each new tenant-scoped table has ENABLE and FORCE RLS, the `tenant_isolation` policy, `REVOKE ALL FROM PUBLIC` and grants to `usage_app` / `usage_system` for exactly the DML the code uses.
 
 14. **Transactional outbox and inbox (§7.4).** Every produced event is enqueued through `eventbus.Publisher` inside the business transaction. Every consumed event is claimed through the inbox (`port.Inbox`, or `port.BatchInbox` for the usage feed's receive) before its effects, in the same transaction. Events, outbox, inbox and queue access go through platform-events only: no SQS/SNS SDK outside `cmd/server/main.go`, no hand-written receive loop.
-15a. **Platform libraries only.** No `slog`, `log`, direct `prometheus` registration, OpenTelemetry tracer API, pgx or pgconn import in production code; error bodies only through `gincommon.AbortWithProblem` (no `c.JSON` with a 4xx/5xx status); metric labels never `outcome` or `route`.
+15. **Platform libraries only.** No `slog`, `log`, direct `prometheus` registration, OpenTelemetry tracer API, pgx or pgconn import in production code; error bodies only through `gincommon.AbortWithProblem` (no `c.JSON` with a 4xx/5xx status); metric labels never `outcome` or `route`.
 
-15. **Authorization (§5.2, §10.4).** Internal routes check the mTLS principal from the last `X-Forwarded-Client-Cert` element; UM-I2 admits only `SETTLEMENT_CALLER_PRINCIPAL`. Operator handlers re-check `platform_operator` (membership in the comma-joined `x-tenant-roles`) before any database access, and mutations (UM-O2, UM-O4, UM-O5) require a non-empty `reason`. Mutating internal and operator routes require `Idempotency-Key` (24-hour replay).
+16. **Authorization (§5.2, §10.4).** Internal routes check the mTLS principal from the last `X-Forwarded-Client-Cert` element; UM-I2 admits only `SETTLEMENT_CALLER_PRINCIPAL`. Operator handlers re-check `platform_operator` (membership in the comma-joined `x-tenant-roles`) before any database access, and mutations (UM-O2, UM-O4, UM-O5) require a non-empty `reason`. Mutating internal and operator routes require `Idempotency-Key` (24-hour replay).
 
-16. **Conversion moment (§8.8).** `converted_at` is the `TenantConverted` envelope `time`, the same moment Entitlements resets at. Paid-part drawdowns carry `period_start = converted_at`.
+17. **Conversion moment (§8.8).** `converted_at` is the `TenantConverted` envelope `time`, the same moment Entitlements resets at. Paid-part drawdowns carry `period_start = converted_at`.
 
-17. **Clean Architecture (§3.2).** `internal/core/domain` imports only the standard library; `port` only `domain`; `service` only `domain` and `port`. `net/http`, pgx and go-redis appear only in adapters and `cmd`.
+18. **Clean Architecture (§3.2).** `internal/core/domain` imports only the standard library; `port` only `domain`; `service` only `domain` and `port`. `net/http`, pgx and go-redis appear only in adapters and `cmd`.
 
-18. **Pod identity (§13.1).** Every pod template runs as ServiceAccount `commercial-usage-metering` with `app.kubernetes.io/name: commercial-usage-metering` and a component label.
+19. **Pod identity (§13.1).** Every pod template runs as ServiceAccount `commercial-usage-metering` with `app.kubernetes.io/name: commercial-usage-metering` and a component label.
+
+## How to check
+
+- Start from the diff, then follow each changed function to its callers and callees: an invariant is usually broken a call away from the edit (a new caller of a store method on the wrong pool, a new write path for an event that skips the outbox).
+- Prefer the executable ground truth where it exists: `test/postgres` (`TestGrants_MatchTheMatrix`, the RLS and invariant tests), `test/helm/access_matrix_test.go`, `.go-arch-lint.yml`, the `check-*.sh` scripts and the `forbidigo` rules in `.golangci.yml`. A diff that edits one of these to make a check pass is a finding in itself.
+- Money-relevant code (`internal/core/domain/addon.go`, `period_close.go`, `settlement.go`, `internal/core/service/close_service.go`, `settlement_service.go`, `FEATURE_CONVERSION_RESET`) is a MAJOR-level change per `VERSIONING.md`: flag it even when it is correct.
+
+## Severity
+
+- **Blocker:** breaks an invariant (USG-INV-*, RLS, a write to the token ceiling, a lost or doubled drawdown, content in the feed).
+- **High:** would fail CI (arch-lint, `forbidigo`, an invariant script, the grant matrix) or a contract (`errorCode`, event, queue, env var, metric name).
+- **Medium:** a missing test for a new branch of an invariant-bearing path, or a doc that now lies.
+- **Low:** naming, comments.
 
 ## Output
 
