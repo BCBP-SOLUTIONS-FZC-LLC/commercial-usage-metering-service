@@ -1,10 +1,12 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -20,15 +22,7 @@ import (
 const headerXFCC = "X-Forwarded-Client-Cert"
 
 // Problem types of this service (LLD §5.5, §17).
-var (
-	probValidation   = problem.MustType("usage", "validation-failed", "Validation failed", http.StatusBadRequest, "VALIDATION_FAILED")
-	probNotAdmitted  = problem.MustType("usage", "caller-not-admitted", "Caller not admitted", http.StatusForbidden, "CALLER_NOT_ADMITTED")
-	probNotMetered   = problem.MustType("usage", "tenant-not-metered", "Tenant not metered", http.StatusNotFound, "TENANT_NOT_METERED")
-	probKeyReused    = problem.MustType("usage", "idempotency-key-reused", "Idempotency key reused", http.StatusConflict, "IDEMPOTENCY_KEY_REUSED")
-	probIngestBehind = problem.MustType("usage", "ingest-behind", "Ingest behind", http.StatusServiceUnavailable, "INGEST_BEHIND")
-	probEntUnavail   = problem.MustType("usage", "entitlements-unavailable", "Entitlements unavailable", http.StatusServiceUnavailable, "ENTITLEMENTS_UNAVAILABLE")
-	probSettleOff    = problem.MustType("usage", "settlement-disabled", "Settlement disabled", http.StatusServiceUnavailable, "SETTLEMENT_DISABLED")
-)
+var ()
 
 // Settler is UM-I2's service (service.SettlementService).
 type Settler interface {
@@ -75,7 +69,27 @@ func abort(c *gin.Context, t problem.Type, detail string) {
 	gincommon.AbortWithProblem(c, problem.NewError(t, detail))
 }
 
-var probDBUnavailable = problem.MustType("usage", "db-unavailable", "Database unavailable", http.StatusServiceUnavailable, "DB_UNAVAILABLE")
+// invalid answers 400 with field-level validationErrors (the platform's
+// validation-failed problem); the messages never echo the rejected value.
+func invalid(c *gin.Context, fields ...problem.FieldError) {
+	gincommon.AbortWithProblem(c, problem.NewValidationError(fields...))
+}
+
+func field(name, message string) problem.FieldError {
+	return problem.FieldError{Field: name, Message: message}
+}
+
+// bindBody decodes an already-read JSON body through gincommon, which maps a
+// malformed, empty or mistyped body to validationErrors and an oversize one
+// to 413. It reports whether the handler may continue.
+func bindBody(c *gin.Context, body []byte, obj any) bool {
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	if err := gincommon.ShouldBindJSON(c, obj); err != nil {
+		gincommon.AbortWithProblem(c, err)
+		return false
+	}
+	return true
+}
 
 // serverError answers 503 DB_UNAVAILABLE for a lost database connection
 // (the caller retries) and 500 for anything else (§5.5).
@@ -105,21 +119,29 @@ func settlementHandler(cfg SettlementConfig) gin.HandlerFunc {
 		}
 		tenant, err := domain.ValidTenantID(c.Param("id"))
 		if err != nil {
-			abort(c, probValidation, "path parameter :id must be a UUID")
+			invalid(c, field("id", "must be a UUID"))
 			return
 		}
 		idem := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
 		if idem == "" || len(idem) > 255 {
-			abort(c, probValidation, "Idempotency-Key is required")
+			invalid(c, field("Idempotency-Key", "is required"))
 			return
 		}
 		var body settleBody
-		if err := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<14)).Decode(&body); err != nil {
-			abort(c, probValidation, "body must be {\"reason\": \"pack_expiry\", \"addon_id\": \"<uuid>\"}")
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<14)
+		if err := gincommon.ShouldBindJSON(c, &body); err != nil {
+			gincommon.AbortWithProblem(c, err)
 			return
 		}
-		if _, err := domain.ValidTenantID(body.AddonID); err != nil || body.Reason != "pack_expiry" {
-			abort(c, probValidation, "reason must be pack_expiry and addon_id a UUID")
+		var bad []problem.FieldError
+		if body.Reason != "pack_expiry" {
+			bad = append(bad, field("reason", "must be pack_expiry"))
+		}
+		if _, err := domain.ValidTenantID(body.AddonID); err != nil {
+			bad = append(bad, field("addon_id", "must be a UUID"))
+		}
+		if len(bad) > 0 {
+			invalid(c, bad...)
 			return
 		}
 		ctx := port.WithTenant(c.Request.Context(), tenant)

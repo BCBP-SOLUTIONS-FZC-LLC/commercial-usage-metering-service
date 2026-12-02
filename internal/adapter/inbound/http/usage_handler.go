@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/gin-gonic/gin"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
@@ -34,14 +34,7 @@ const (
 	nilTenant = "00000000-0000-0000-0000-000000000000"
 )
 
-var (
-	probInsufficientRole = problem.MustType("usage", "insufficient-role", "Insufficient role", http.StatusForbidden, "INSUFFICIENT_ROLE")
-	probTenantMismatch   = problem.MustType("usage", "tenant-mismatch", "Tenant mismatch", http.StatusForbidden, "TENANT_MISMATCH")
-	probReasonRequired   = problem.MustType("usage", "reason-required", "Reason required", http.StatusBadRequest, "REASON_REQUIRED")
-	probBelowZero        = problem.MustType("usage", "correction-below-zero", "Correction below zero", http.StatusBadRequest, "CORRECTION_BELOW_ZERO")
-	probInvalidMonth     = problem.MustType("usage", "invalid-month", "Invalid month", http.StatusBadRequest, "INVALID_MONTH")
-	probPeriodNotFound   = problem.MustType("usage", "period-not-found", "Period not found", http.StatusNotFound, "PERIOD_NOT_FOUND")
-)
+var ()
 
 // UsageViewer is UM-T1 / UM-I1 (service.QueryService on the app pool).
 type UsageViewer interface {
@@ -125,7 +118,7 @@ func hasRole(header string, want ...string) bool {
 func pathTenant(c *gin.Context) (string, bool) {
 	tenant, err := domain.ValidTenantID(c.Param("id"))
 	if err != nil {
-		abort(c, probValidation, "path parameter :id must be a UUID")
+		invalid(c, field("id", "must be a UUID"))
 		return "", false
 	}
 	if !strings.EqualFold(strings.TrimSpace(c.GetHeader(headerTenantID)), tenant) {
@@ -144,7 +137,7 @@ func operatorCheck(c *gin.Context) bool {
 	}
 	user, err := domain.ValidTenantID(c.GetHeader(headerUserID))
 	if err != nil {
-		abort(c, probValidation, "x-user-id must be a UUID")
+		invalid(c, field("x-user-id", "must be a UUID"))
 		return false
 	}
 	c.Set(headerUserID, user)
@@ -229,7 +222,7 @@ func internalUsageHandler(cfg UsageConfig) gin.HandlerFunc {
 		}
 		tenant, err := domain.ValidTenantID(c.Param("id"))
 		if err != nil {
-			abort(c, probValidation, "path parameter :id must be a UUID")
+			invalid(c, field("id", "must be a UUID"))
 			return
 		}
 		writeView(c, cfg.Views, tenant)
@@ -355,7 +348,7 @@ func idempotent(c *gin.Context, idem Idempotent, route, tenant string, body []by
 	fn func(ctx context.Context, key string) (int, any, bool)) {
 	raw := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
 	if raw == "" || len(raw) > 255 {
-		abort(c, probValidation, "Idempotency-Key is required")
+		invalid(c, field("Idempotency-Key", "is required"))
 		return
 	}
 	// idempotency_records is global: the tenant is part of the key, so two
@@ -393,7 +386,7 @@ func idempotent(c *gin.Context, idem Idempotent, route, tenant string, body []by
 func readBody(c *gin.Context) ([]byte, bool) {
 	b, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<14))
 	if err != nil {
-		abort(c, probValidation, "body too large or unreadable")
+		gincommon.AbortWithProblem(c, err) // an oversize body is 413; a read failure is a generic 500
 		return nil, false
 	}
 	return b, true
@@ -429,8 +422,7 @@ func correctionHandler(cfg OperatorConfig) gin.HandlerFunc {
 			return
 		}
 		var req correctionRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			abort(c, probValidation, "body must be a JSON object")
+		if !bindBody(c, body, &req) {
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
@@ -445,14 +437,14 @@ func correctionHandler(cfg OperatorConfig) gin.HandlerFunc {
 		in := service.CorrectionInput{Month: month, Resource: domain.Resource(req.Resource), Reason: req.Reason,
 			OperatorID: c.GetString(headerUserID)}
 		if req.Delta == nil || *req.Delta == 0 {
-			abort(c, probValidation, "delta must be a non-zero integer")
+			invalid(c, field("delta", "must be a non-zero integer"))
 			return
 		}
 		in.Delta = *req.Delta
 		if req.PeriodStart != nil {
 			ps, err := time.Parse(time.RFC3339Nano, *req.PeriodStart)
 			if err != nil {
-				abort(c, probValidation, "period_start must be RFC 3339")
+				invalid(c, field("period_start", "must be an RFC 3339 time"))
 				return
 			}
 			ps = ps.UTC()
@@ -462,7 +454,7 @@ func correctionHandler(cfg OperatorConfig) gin.HandlerFunc {
 		in.ShortfallRef, okS = optionalUUID(req.ShortfallRef)
 		in.FindingID, okF = optionalUUID(req.FindingID)
 		if !okS || !okF {
-			abort(c, probValidation, "shortfall_ref and reconciliation_finding_id must be UUIDs or null")
+			invalid(c, field("shortfall_ref", "must be a UUID or null"), field("reconciliation_finding_id", "must be a UUID or null"))
 			return
 		}
 		idempotent(c, cfg.Idempotency, "UM-O4", tenant, body, func(ctx context.Context, key string) (int, any, bool) {
@@ -472,7 +464,7 @@ func correctionHandler(cfg OperatorConfig) gin.HandlerFunc {
 			case errors.Is(err, domain.ErrReasonRequired):
 				abort(c, probReasonRequired, "reason is required")
 			case errors.Is(err, domain.ErrInvalidCorrection):
-				abort(c, probValidation, "resource must be llm_tokens or api_requests and delta non-zero")
+				invalid(c, field("resource", "must be llm_tokens or api_requests"), field("delta", "must be non-zero"))
 			case errors.Is(err, domain.ErrPeriodNotFound):
 				abort(c, probPeriodNotFound, "tenant has no such period in that month")
 			case errors.Is(err, domain.ErrCorrectionBelowZero):
@@ -519,8 +511,7 @@ func limitSyncHandler(cfg OperatorConfig) gin.HandlerFunc {
 			return
 		}
 		var req limitSyncRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			abort(c, probValidation, "body must be {\"reason\": \"…\"}")
+		if !bindBody(c, body, &req) {
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
@@ -563,7 +554,7 @@ func syncDriftHandler(cfg OperatorConfig) gin.HandlerFunc {
 		if raw := c.Query("limit"); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 || n > 1000 {
-				abort(c, probValidation, "limit must be 1–1000")
+				invalid(c, field("limit", "must be between 1 and 1000"))
 				return
 			}
 			limit = n

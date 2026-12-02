@@ -11,18 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
 	"github.com/gin-gonic/gin"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/service"
 )
 
-var (
-	probRunExists      = problem.MustType("usage", "run-exists", "Run exists", http.StatusConflict, "RUN_EXISTS")
-	probRunNotFound    = problem.MustType("usage", "run-not-found", "Run not found", http.StatusNotFound, "RUN_NOT_FOUND")
-	probReportNotFound = problem.MustType("usage", "report-not-found", "Report not found", http.StatusNotFound, "REPORT_NOT_FOUND")
-)
+var ()
 
 // Reconciler is UM-O2 and UM-O3 (service.ReconService on the sysPool).
 type Reconciler interface {
@@ -66,8 +61,7 @@ func reconStartHandler(cfg OperatorConfig) gin.HandlerFunc {
 			return
 		}
 		var req reconRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			abort(c, probValidation, "body must be a JSON object")
+		if !bindBody(c, body, &req) {
 			return
 		}
 		if strings.TrimSpace(req.Reason) == "" {
@@ -83,7 +77,7 @@ func reconStartHandler(cfg OperatorConfig) gin.HandlerFunc {
 			case errors.Is(err, domain.ErrInvalidMonth):
 				abort(c, probInvalidMonth, "month must be YYYY-MM and already ended")
 			case errors.Is(err, domain.ErrInvalidSource):
-				abort(c, probValidation, err.Error())
+				invalid(c, field("source_ref", err.Error()))
 			case errors.Is(err, domain.ErrRunExists):
 				abort(c, probRunExists, "a run for this month and source exists; use a new source_ref")
 			case err != nil:
@@ -108,7 +102,7 @@ func reconRunHandler(cfg OperatorConfig) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, err := domain.ValidTenantID(c.Param("run_id"))
 		if err != nil {
-			abort(c, probValidation, "run_id must be a UUID")
+			invalid(c, field("run_id", "must be a UUID"))
 			return
 		}
 		r, err := cfg.Recon.Run(c.Request.Context(), id)
