@@ -121,6 +121,22 @@ func (a AuditSetup) NewRunner(sysPool *pgcommon.Pool, log Log) (*auditoutbox.Run
 	return auditoutbox.NewRunner(a.cfg.RunnerConfig(sysPool, client, a.raw, log))
 }
 
+// Probe is the AL-5 go-live check (LLD §10.6, §13.4): it asks Audit Log,
+// without writing anything, whether this caller is admitted. A refusal does not
+// stop the process: entries wait in pending_audit_entries until the admission
+// is deployed (nothing is lost), but the result is logged (error level) so the
+// gap is seen at start instead of as a growing backlog. Each probe counts once
+// in Audit Log's rejected direct writes, so it runs at start and on demand,
+// never on a schedule. Without AUDIT_LOG_BASE_URL delivery is off and the
+// probe reports admitted.
+func (a AuditSetup) Probe(ctx context.Context, log Log) (audit.ProbeResult, error) {
+	client, err := a.cfg.NewClient(log)
+	if err != nil {
+		return audit.ProbeUnexpected, err
+	}
+	return client.Probe(ctx)
+}
+
 // InitAuditMetrics registers platform-audit's metrics with the service
 // identity (after gincommon's middlewares have set the const labels).
 func InitAuditMetrics(log Log) error {

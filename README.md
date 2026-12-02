@@ -58,7 +58,7 @@ The boundaries are enforced structurally, not by convention: a token ceiling is 
 
 ### Operator routes (7) — `platform_operator` only
 
-Every mutation needs a non-empty `reason` (`400 REASON_REQUIRED`) and, where marked, an `Idempotency-Key` (replayed for 24 h). Each is attributed to `x-user-id` and audited (AL-5).
+Every mutation needs a non-empty `reason` (`400 REASON_REQUIRED`; over 1000 characters or with a NUL is `400 VALIDATION_FAILED`, so the AL-5 entry fits Audit Log's 8 KiB metadata cap) and, where marked, an `Idempotency-Key` (replayed for 24 h). Each is attributed to `x-user-id` and audited (AL-5).
 
 | # | Method & path | Purpose |
 |---|---|---|
@@ -507,7 +507,7 @@ Backward-compatible two-release changes only. `cmd/migrate` runs once per releas
 ### Before the first deployment to an environment
 
 1. Entitlements confirms `FEATURE_CONVERSION_RESET=true` is deployed there (both sides must match; `false` is only ever set jointly, as a rollback).
-2. Audit Log confirms the `usage-audit-q` filter is set before period closes are enabled.
+2. Audit Log confirms the `usage-audit-q` filter is set before period closes are enabled: staging and prod render with `cronjobs.holdPeriodClose: true` (the three jobs that publish `UsagePeriodClosed` are suspended); set it `false` once confirmed. `UsageMeteringPeriodOverdue` fires while a month stays unclosed.
 3. Re-run the Entitlements contract test against that environment's Entitlements.
 4. The AWS topology exists: the topic, the four queues with DLQs, subscriptions with raw delivery and the `EventType` filters, and the Glue registry (LLD rev 0.6 B-70).
 5. The AI team confirms the feed is live (then `INGEST_REQUIRE_PAYER=true`); `GATEWAY_CONFIG_BASE_URL` stays unset until UM-OQ-11 is agreed.

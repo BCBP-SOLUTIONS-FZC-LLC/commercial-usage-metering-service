@@ -36,6 +36,13 @@ This service has never been deployed to any environment: there is no released ve
 - **`make help` is grouped and complete** (Setup, Quality gates, Tests, Run locally, Build/image/chart, Contracts and docs, Housekeeping). It was missing `test-e2e`, `test-helm`, `helm-access-check`, `coverage-gate` and `docker-build`, said `helm-check` renders three value combinations (it renders the base and the dev, staging and prod overlays) and still described the schema registration targets as coming in phase P3.
 - **`make schema-register` and `make schema-verify`** (`scripts/glue-schemas.sh`): register the four produced events' schemas in the Glue registry (create or add a version, floci or real AWS), and check that each resolves to an `AVAILABLE` version, which is what the api's codec requires at start. Run `schema-verify` against an environment before deploying to it (LLD rev 0.6 B-70). The script's flow is tested with a stub `aws` CLI only; it has not run against floci or AWS (no `aws` CLI here, and port 4571 was in use).
 
+### Fixed (2026-12-03 — Audit Log contract check, LLD B-79)
+
+- UM-O2, UM-O4 and UM-O5 reject a `reason` over 1000 characters or holding a NUL with `400 VALIDATION_FAILED` (field `reason`). It goes into the AL-5 entry's metadata, which Audit Log caps at 8 KiB; platform-audit drops an invalid entry client-side, so the correction would have committed with no `security_3y` record.
+- The api runs platform-audit's admission `Probe` once at start (never fatal, not scheduled) and logs the result, so a refused AL-5 admission is seen at start instead of as a growing `pending_audit_entries` backlog.
+- `cronjobs.holdPeriodClose` (true in staging and prod) suspends `period-close`, `period-close-catchup` and `late-usage-reclose` until Audit Log confirms the `usage-audit-q` filter (D-33); the hold was documentation only. Set it `false` to enable closes. `UsageMeteringPeriodOverdue` fires while a month stays unclosed.
+- Open (Audit Log): tag `v0.6.0` with the AL-5 admission and the D-33 filter, and confirm the per-environment SNS filter.
+
 ### Fixed (2026-12-03 — Entitlements contract check, LLD B-78)
 
 - The dev-only `ENTITLEMENTS_SERVICE_TOKEN` is no longer an optional env var on staging and prod pods: `optionalSecretKeys` is empty in the base values, set in `values-dev.yaml`, and the chart fails to render it outside dev (test in `test/helm`).

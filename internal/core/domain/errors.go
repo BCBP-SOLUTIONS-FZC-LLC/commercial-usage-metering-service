@@ -1,6 +1,10 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"strings"
+	"unicode/utf8"
+)
 
 // Entitlements call outcomes (LLD §8.4 step 2, §18.1). Callers branch on these
 // with errors.Is; the adapter wraps them with the HTTP detail.
@@ -54,3 +58,15 @@ var (
 	// DB_UNAVAILABLE (§5.5), so the caller retries.
 	ErrDBUnavailable = errors.New("usage: database unavailable")
 )
+
+// ReasonMaxRunes bounds an operator's free-text reason (UM-O2, UM-O4, UM-O5).
+// It goes into the AL-5 entry's metadata, which Audit Log caps at 8 KiB; an
+// entry over the cap is dropped client-side (platform-audit PA-INV-1), so the
+// change would commit with no audit record. 1000 runes is at most 4 KB.
+const ReasonMaxRunes = 1000
+
+// ReasonTooLong reports a reason that would not fit the audit metadata, or
+// that holds a NUL (Postgres text and the audit entry both refuse it).
+func ReasonTooLong(reason string) bool {
+	return utf8.RuneCountInString(reason) > ReasonMaxRunes || strings.ContainsRune(reason, 0)
+}

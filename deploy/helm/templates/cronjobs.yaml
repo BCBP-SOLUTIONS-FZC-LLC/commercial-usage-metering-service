@@ -20,6 +20,8 @@ metadata:
 spec:
   schedule: {{ $j.schedule | quote }}
   timeZone: Etc/UTC
+  {{- /* Audit Log D-33 hold: the jobs that publish UsagePeriodClosed stay suspended until Audit Log confirms the usage-audit-q filter in this environment. */}}
+  suspend: {{ and $.Values.cronjobs.holdPeriodClose (has $name (list "period-close" "period-close-catchup" "late-usage-reclose")) }}
   concurrencyPolicy: {{ $.Values.cronjobs.concurrencyPolicy }}
   startingDeadlineSeconds: {{ $.Values.cronjobs.startingDeadlineSeconds }}
   successfulJobsHistoryLimit: {{ $.Values.cronjobs.successfulJobsHistoryLimit }}
