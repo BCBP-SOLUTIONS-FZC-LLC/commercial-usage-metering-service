@@ -251,8 +251,13 @@ prometheusRule:
   # CEILING_MISMATCH_GRACE (LLD §8.4.1 step 4, §12).
   ceilingMismatchGrace: 2m
   # UsageMeteringFeedSilent compares our ingest with Gateway traffic, a metric
-  # the AI team owns and has not named yet. The alert renders only with a
-  # PromQL expression here that is > 0 while the Gateway serves LLM calls.
+  # the AI team owns. The alert renders only with a PromQL expression here that
+  # is > 0 while the Gateway serves LLM calls. The AI team named the metric on
+  # 2 Dec 2026: gen_ai_server_request_duration_seconds (its _count is the
+  # request volume; checked on Gateway v1.2.0 with a stand-in model, not
+  # Bedrock), e.g. sum(rate(gen_ai_server_request_duration_seconds_count[5m])).
+  # Leave it empty until Prometheus scrapes the Gateway's admin /metrics in
+  # that environment: an unscraped metric would make the alert fire at once.
   gatewayTrafficExpr: ""
 
 env:
