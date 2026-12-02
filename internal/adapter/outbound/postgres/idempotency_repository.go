@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
@@ -78,8 +79,15 @@ func (r *IdempotencyRepository) ProcessBatchOnce(ctx context.Context, evs []port
 		err = r.store.ProcessBatch(ctx, envs, func(ctx context.Context, tx pgcommon.Tx, fresh []events.Envelope[json.RawMessage]) error {
 			return fn(WithTx(ctx, tx), freshPositions(envs, fresh))
 		})
-		if err == nil || (!pgcommon.IsDeadlock(err) && !pgcommon.IsSerializationFailure(err)) {
+		if err == nil || !retryableBatchError(err) {
 			break
+		}
+		// A short jittered pause, so two replicas that deadlocked on the same
+		// tenant's rows do not collide again in lockstep.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(10+rand.IntN(40)*attempt) * time.Millisecond):
 		}
 	}
 	var invalid *inbox.InvalidEventIDsError
@@ -87,6 +95,13 @@ func (r *IdempotencyRepository) ProcessBatchOnce(ctx context.Context, evs []port
 		return &port.InvalidEventIDsError{Indexes: invalid.Indexes}
 	}
 	return err
+}
+
+// retryableBatchError is a failure the whole batch can simply be re-run after:
+// a deadlock or serialization conflict, or a row lock not obtained within
+// lock_timeout (ingest waits at most 5 s behind a close in flight).
+func retryableBatchError(err error) bool {
+	return pgcommon.IsDeadlock(err) || pgcommon.IsSerializationFailure(err) || pgcommon.IsLockNotAvailable(err)
 }
 
 // freshPositions maps the fresh envelopes (a subsequence of envs, in order)

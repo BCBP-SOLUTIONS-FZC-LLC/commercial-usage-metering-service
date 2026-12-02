@@ -160,9 +160,10 @@ func run() error {
 	handler := feed.NewHandler(feed.Config{
 		Policy: domain.IngestPolicy{
 			MaxFutureSkew: envx.Duration("MAX_FUTURE_SKEW", 300*time.Second),
-			// Older than the late-record window (336 h) plus a day can no longer be
-			// re-closed: it would open an old period and fill the default partition.
-			MaxPastAge:   envx.Duration("MAX_PAST_AGE", 360*time.Hour),
+			// A record whose period ended before the late-record window (+ a day) can
+			// no longer be re-closed: it would open an old period and fill the default
+			// partition. The same window the close uses.
+			LateWindow:   envx.Duration("LATE_RECORD_REVISION_WINDOW", 336*time.Hour),
 			RequirePayer: envx.Bool("INGEST_REQUIRE_PAYER", false),
 			TaskClassMap: taskClasses,
 		},

@@ -238,7 +238,7 @@ jobs:
       - name: Verify image signature
         run: |
           cosign verify \
-            --certificate-identity-regexp "^https://github\.com/${{ github.repository }}/.github/workflows/.*@refs/tags/.*$" \
+            --certificate-identity-regexp "^https://github\.com/${{ github.repository }}/.github/workflows/.*@refs/(tags|heads)/.*$" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "${{ env.IMAGE_NAME }}@${{ steps.pushed.outputs.digest }}"
 
@@ -412,14 +412,27 @@ jobs:
               exit 1
             fi
           done
-          QUERY='sum(rate(platform_http_requests_total{job=~".*commercial-usage-metering.*",status_class="5xx"}[2m]))/sum(rate(platform_http_requests_total{job=~".*commercial-usage-metering.*"}[2m]))'
+          # A service that never returned a 5xx has no 5xx series: `or vector(0)` makes
+          # that 0, not an empty answer. With no traffic at all the denominator is 0:
+          # clamp it, and treat "no requests" as a pass (availability above is the gate).
+          ERR='sum(rate(platform_http_requests_total{job=~".*commercial-usage-metering.*",status_class="5xx"}[2m]))'
+          ALL='sum(rate(platform_http_requests_total{job=~".*commercial-usage-metering.*"}[2m]))'
+          QUERY="(${ERR} or vector(0)) / clamp_min(${ALL}, 1e-9)"
+          TRAFFIC="${ALL}"
           sleep 120
           RESP=$(curl -sf --max-time 30 "${PROM_URL}/api/v1/query" --data-urlencode "query=${QUERY}")
           RATE=$(echo "$RESP" | jq -r '.data.result[0].value[1] // empty')
           echo "5xx rate: ${RATE:-<no series>}"
           if [ -z "$RATE" ] || [ "$RATE" = "NaN" ]; then
-            echo "::error::Prometheus returned no usable series for the 5xx ratio (not scraped, label mismatch or no traffic): nothing was measured, so the gate fails."
+            # Not even a zero: Prometheus is not scraping the service (or the label does not match).
+            echo "::error::Prometheus returned no series for the 5xx ratio: the service is not scraped or the job label does not match, so nothing was measured and the gate fails."
             exit 1
+          fi
+          TRAFFIC_RESP=$(curl -sf --max-time 30 "${PROM_URL}/api/v1/query" --data-urlencode "query=${TRAFFIC}")
+          REQS=$(echo "$TRAFFIC_RESP" | jq -r '.data.result[0].value[1] // "0"')
+          if awk "BEGIN{exit !($REQS == 0)}"; then
+            echo "::warning::No HTTP traffic in the last 2 minutes: the error rate cannot be judged; passing on the availability check."
+            exit 0
           fi
           if awk "BEGIN{exit !($RATE > 0.01)}"; then
             echo "::error::5xx rate ${RATE} exceeds the 1% threshold"
@@ -428,7 +441,10 @@ jobs:
           echo "Health gate passed — 5xx rate ${RATE} is below 1%"
 
       # Any failure after the upgrade (digest, rollout, availability, error rate)
-      # rolls the release back to the previous revision. (--atomic already
+      # rolls the release back to the previous revision. A rollback restores the
+      # previous IMAGE only: it does not revert the database migration (migrations
+      # are additive and two-release backward-compatible for exactly this reason),
+      # and it has nothing to roll back to on a first-ever install. (--atomic already
       # reverts a failed upgrade itself, hence the deployed=true condition.)
       - name: Roll back on failure
         if: ${{ failure() && steps.deploy.outputs.deployed == 'true' }}

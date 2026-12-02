@@ -149,6 +149,13 @@ func (IngestStore) PeriodFor(ctx context.Context, tenantID string, at, now time.
 // revision and never marked late. Lock order stays period then counters on
 // both sides. Concurrent ingests share the lock.
 func findPeriodShared(ctx context.Context, tx pgcommon.Tx, tenantID string, at time.Time) (port.PeriodRef, error) {
+	// Never wait unboundedly behind a close or another locker: after 5 s the
+	// statement fails (55P03) and the batch is re-run (retryableBatchError)
+	// instead of stalling the consumer. Transaction-local, so it also bounds
+	// the counter updates that follow.
+	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', '5s', true)`); err != nil {
+		return port.PeriodRef{}, err
+	}
 	return scanPeriod(tx.QueryRow(ctx, `SELECT period_start, period_end, kind::text, status::text FROM usage_periods
 		WHERE tenant_id = $1 AND period_start <= $2 AND period_end > $2 FOR SHARE`, tenantID, at))
 }

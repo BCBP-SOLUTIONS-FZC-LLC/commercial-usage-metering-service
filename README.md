@@ -382,7 +382,7 @@ aws sqs receive-message --queue-url http://localhost:4571/000000000000/gateway-u
 | Nothing arrives in `gateway-usage-q` | The message lacks the `EventType` attribute (the subscription filters on it), or the topic is not `gateway-events` |
 | The record goes to the DLQ with reason `decode` | The body is not an envelope (a bare record or array); the library parses an envelope only |
 | Reason `invalid` | A non-UUID envelope `id`, a record without `payer` while `INGEST_REQUIRE_PAYER=true`, or a record `tenant_id` that differs from the envelope's |
-| Reason `future_time_clamp` / `past_time_clamp` | A `timestamp` more than `MAX_FUTURE_SKEW` (300 s) ahead, or older than `MAX_PAST_AGE` (360 h) |
+| Reason `future_time_clamp` / `past_time_clamp` | A `timestamp` more than `MAX_FUTURE_SKEW` (300 s) ahead, or in a period that ended more than `LATE_RECORD_REVISION_WINDOW` (14 days) + a day ago (it can no longer be re-closed) |
 | Counters do not move, no error | The `id` was already claimed (the inbox skipped a duplicate) or the `call_id` already exists for that month (UE-1) |
 | `outbox_events` rows stay unpublished | No `SNS_TOPIC_USAGE_EVENTS_ARN` (in dev the runner then publishes nowhere and marks them published) |
 | `/readyz` is `503` on ingest | `gateway-usage-q` is unreachable or has no DLQ (a `RedrivePolicy` is required at start) |
@@ -426,7 +426,7 @@ Defaults and the full list: LLD §12 and `.env-example`. The main ones:
 | `SNS_TOPIC_USAGE_EVENTS_ARN` / `GLUE_REGISTRY` | — / `usage-events` | Produced events (required outside dev) |
 | `GATEWAY_USAGE_QUEUE_URL` | — | The feed queue (ingest, and the close job's drained check) |
 | `ENTITLEMENT_USAGE_QUEUE_URL` / `TENANT_USAGE_QUEUE_URL` / `MEMBERSHIP_USAGE_QUEUE_URL` | — | The api's envelope consumers (required outside dev) |
-| `INGEST_WORKERS` / `MAX_FUTURE_SKEW` / `MAX_PAST_AGE` / `INGEST_REQUIRE_PAYER` / `TASK_CLASS_MAP` | `2` / `300s` / `360h` / `false` / empty | Feed consumer concurrency, the future-time bound, the past-age bound (older records are dead-lettered `past_time_clamp`: past the late-record window they cannot be re-closed), payer strictness (turn on when the AI team goes live), the `model_profile → task_class` map |
+| `INGEST_WORKERS` / `MAX_FUTURE_SKEW` / `INGEST_REQUIRE_PAYER` / `TASK_CLASS_MAP` | `2` / `300s` / `false` / empty | Feed consumer concurrency, the future-time bound, payer strictness (turn on when the AI team goes live), the `model_profile → task_class` map. The past bound is `LATE_RECORD_REVISION_WINDOW` (see the close settings) |
 | `SQS_MAX_RECEIVE_COUNT` / `SQS_VISIBILITY_TIMEOUT` / `SQS_QUEUE_DEPTH_INTERVAL` | `4` / `60s` (ingest) / `0` | Consumer DLQ forwarding threshold, visibility window, the queue-depth sampler |
 | `QUOTA_WARNING_PCT` / `FEATURE_QUOTA_EVENTS` | `80` / `true` | Warning threshold; quota events on or off |
 | `FEATURE_CONVERSION_RESET` | `true` | **Must equal Entitlements'**: reset at the `TenantConverted` moment |

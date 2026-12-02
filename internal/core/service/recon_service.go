@@ -159,12 +159,12 @@ func (s *ReconService) Execute(ctx context.Context, run port.NewReconRun) error 
 
 // redactions remove what a storage error can carry that an operator reading
 // UM-O3 (and the AL-5 entry) does not need: ARNs, request ids, URLs and
-// 12-digit account ids.
+// account ids (an ARN is redacted whole, so its account id goes with it).
 var redactions = []*regexp.Regexp{
 	regexp.MustCompile(`arn:aws[a-z-]*:[^\s"',]+`),
-	regexp.MustCompile(`(?i)request ?id:? ?[A-Za-z0-9-]+`),
+	regexp.MustCompile(`(?i)request ?id:? ?[A-Za-z0-9-]{8,}`),
 	regexp.MustCompile(`https?://[^\s"',]+`),
-	regexp.MustCompile(`\b\d{12}\b`),
+	regexp.MustCompile(`(?i)(account|acct)[ -]?(id)?:? ?\d{12}\b`),
 }
 
 // failureReason is err's text for the run's last_error: redacted and cut.

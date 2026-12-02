@@ -131,14 +131,23 @@ func TestEvaluateAt_ConfiguredWarningPct(t *testing.T) {
 // re-closed, so it is dead-lettered instead of opening an old period.
 func TestRecord_PastAgeClamp(t *testing.T) {
 	p := policy
-	p.MaxPastAge = 360 * time.Hour
+	p.LateWindow = 336 * time.Hour
+	// now is 2026-11-20. An October record's period ended on 1 Nov: 19 days
+	// ago, beyond the 14-day window plus a day.
 	raw := validRaw()
-	raw.Timestamp = s(now.Add(-361 * time.Hour).Format(time.RFC3339))
+	raw.Timestamp = s("2026-10-03T10:00:00Z")
 	_, err := p.Validate(raw, now)
 	assert.Equal(t, domain.RejectPastTime, domain.RejectReasonOf(err))
-	raw.Timestamp = s(now.Add(-359 * time.Hour).Format(time.RFC3339))
+	// A record 19 days old whose period is still open (November) is countable:
+	// age alone is not the test.
+	raw.Timestamp = s("2026-11-01T00:00:00Z")
 	_, err = p.Validate(raw, now)
-	assert.NoError(t, err, "inside MAX_PAST_AGE")
+	assert.NoError(t, err, "its period is still open")
+	// The October record with a wider window is accepted.
+	p.LateWindow = 30 * 24 * time.Hour
+	raw.Timestamp = s("2026-10-03T10:00:00Z")
+	_, err = p.Validate(raw, now)
+	assert.NoError(t, err, "inside a 30-day window")
 	_, err = policy.Validate(func() domain.RawUsageRecord {
 		r := validRaw()
 		r.Timestamp = s(now.Add(-8000 * time.Hour).Format(time.RFC3339))

@@ -213,7 +213,7 @@ sequenceDiagram
     C->>C: Glue decode, parse envelope; malformed → DLQ per message
     C->>+H: HandleBatch(items)
     H->>H: DecodeEnvelope + Policy.Validate per item (§7.3.1)
-    Note over H: rejected → BatchDeadLetter(reason): content, decode, invalid, future_time_clamp
+    Note over H: rejected → BatchDeadLetter(reason): content, decode, invalid, future_time_clamp, past_time_clamp
     H->>+IB: ProcessBatchOnce(envelope ids)
     IB->>DB: BEGIN; INSERT processed_events … ON CONFLICT DO NOTHING (one statement)
     IB->>+ING: fn(ctx, fresh positions) — in that transaction

@@ -18,7 +18,7 @@ const (
 	RejectContent      RejectReason = "content"           // a prompt/answer field (USG-INV-10)
 	RejectInvalid      RejectReason = "invalid"           // a required field missing or malformed
 	RejectFutureTime   RejectReason = "future_time_clamp" // timestamp too far ahead
-	RejectPastTime     RejectReason = "past_time_clamp"   // timestamp older than MAX_PAST_AGE (cannot be re-closed)
+	RejectPastTime     RejectReason = "past_time_clamp"   // its period ended longer ago than the late-record window (cannot be re-closed)
 	RejectPayerMissing RejectReason = "payer_missing"     // INGEST_REQUIRE_PAYER and no payer
 )
 
@@ -109,7 +109,7 @@ func (r UsageRecord) Tokens() int64 { return r.TokensIn + r.TokensOut }
 // IngestPolicy is the configuration validation depends on (LLD §12).
 type IngestPolicy struct {
 	MaxFutureSkew time.Duration     // MAX_FUTURE_SKEW
-	MaxPastAge    time.Duration     // MAX_PAST_AGE (0: no lower bound): a record older than the late-record window can no longer be re-closed
+	LateWindow    time.Duration     // LATE_RECORD_REVISION_WINDOW (0: no lower bound): a record whose period ended longer ago than this (plus a day) can no longer be re-closed
 	RequirePayer  bool              // INGEST_REQUIRE_PAYER
 	TaskClassMap  map[string]string // TASK_CLASS_MAP: model_profile → task_class
 }
@@ -144,8 +144,12 @@ func (p IngestPolicy) Validate(raw RawUsageRecord, now time.Time) (UsageRecord, 
 	if skew := p.MaxFutureSkew; skew > 0 && at.After(now.Add(skew)) {
 		return UsageRecord{}, reject(RejectFutureTime, "timestamp %s is more than %s ahead", at.UTC().Format(time.RFC3339), skew)
 	}
-	if age := p.MaxPastAge; age > 0 && at.Before(now.Add(-age)) {
-		return UsageRecord{}, reject(RejectPastTime, "timestamp %s is more than %s old", at.UTC().Format(time.RFC3339), age)
+	// Measured from the END of the record's period, as the close does (§9.4):
+	// a record for a period that is still open, or closed within the late-record
+	// window, is countable however old its timestamp. Only one beyond the window
+	// (plus a day of margin) can no longer be re-closed.
+	if w := p.LateWindow; w > 0 && MonthlyPeriodFor(at).End.Add(w+24*time.Hour).Before(now) {
+		return UsageRecord{}, reject(RejectPastTime, "timestamp %s is beyond the late-record window of its period", at.UTC().Format(time.RFC3339))
 	}
 	profile, ok := nonEmpty(raw.ModelProfile)
 	if !ok {
