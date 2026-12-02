@@ -78,9 +78,15 @@ Once a tag exists:
 docker pull ghcr.io/bcbp-solutions-fzc-llc/commercial-usage-metering:v0.1.0
 ```
 
-**Today** only `main`-branch images are published (`ci.yml`, tags `main` and `sha-<short>`). Every pushed image carries SLSA provenance and an SBOM; tagged releases are additionally signed keylessly with Sigstore/Cosign (no long-lived key). Verify before deploying:
+**Today** only `main`-branch images are published (`ci.yml`, tags `main` and `sha-<short>`). Every pushed image carries SLSA provenance and an SBOM and is signed keylessly with Sigstore/Cosign (no long-lived key), by `ci.yml` on `main` and by `release.yml` on a tag. Verify before deploying:
 
 ```bash
+# main-branch builds (current; signed by ci.yml's push job)
+cosign verify \
+  --certificate-identity-regexp "^https://github\.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/.github/workflows/.*@refs/heads/(main|master)$" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/bcbp-solutions-fzc-llc/commercial-usage-metering@<digest>
+
 # tagged releases (signed by release.yml's docker job)
 cosign verify \
   --certificate-identity-regexp "^https://github\.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/.github/workflows/.*@refs/tags/.*$" \
@@ -160,7 +166,7 @@ When cutting a tagged release:
 | `v1.1.0-rc.1` | Release candidate; not for production unless approved |
 | `v1.1.0-beta.1` | Early integration testing |
 
-Both match the `v[0-9]*.[0-9]*.[0-9]*-*` tag trigger and produce a signed, scanned image, but **never a `latest` tag**. Note that `release.yml` also runs the deploy gate for them, so use `workflow_dispatch` against a non-production environment (its `tag` input) when a pre-release must not reach production.
+Both match the `v[0-9]*.[0-9]*.[0-9]*-*` tag trigger and produce a signed, scanned image, but **never a `latest` tag**. Note that `release.yml` runs the deploy gate for them too, and the gate always targets the `production` environment (`workflow_dispatch` only supplies the tag), so a pre-release tag also deploys to production. Do not push an `-rc` or `-beta` tag for a build that must not reach production until the workflow gains an environment input.
 
 ## Compatibility matrix
 
