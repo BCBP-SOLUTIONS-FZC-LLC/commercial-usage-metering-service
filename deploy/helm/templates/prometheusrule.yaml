@@ -37,9 +37,9 @@ spec:
         # Five failed (or timed-out) applies on a target and none acknowledged.
         - alert: UsageMeteringLimitRenderFailing
           expr: |
-            sum by (target) (increase(commercial_usage_metering_render_applies_total{ {{- $s -}},outcome=~"failed|timeout"}[30m])) >= 5
+            sum by (target) (increase(commercial_usage_metering_render_applies_total{ {{- $s -}},result=~"failed|timeout"}[30m])) >= 5
               unless on (target)
-            sum by (target) (increase(commercial_usage_metering_render_applies_total{ {{- $s -}},outcome="acknowledged"}[30m])) > 0
+            sum by (target) (increase(commercial_usage_metering_render_applies_total{ {{- $s -}},result="acknowledged"}[30m])) > 0
           labels: { severity: critical, sev: SEV-2, team: commercial }
           annotations:
             summary: Limit renders to {{ "{{ $labels.target }}" }} keep failing
@@ -144,9 +144,9 @@ spec:
           # increase() misses their errors: their pushed value counts directly,
           # until the job's next clean run replaces it (B-68).
           expr: |
-            sum(increase(commercial_usage_metering_entitlements_requests_total{ {{- $s -}},outcome="client_error",job!="commercial-usage-metering-jobs"}[15m])) > 0
+            sum(increase(commercial_usage_metering_entitlements_requests_total{ {{- $s -}},result="client_error",job!="commercial-usage-metering-jobs"}[15m])) > 0
               or
-            max(commercial_usage_metering_entitlements_requests_total{ {{- $s -}},outcome="client_error",job="commercial-usage-metering-jobs"}) > 0
+            max(commercial_usage_metering_entitlements_requests_total{ {{- $s -}},result="client_error",job="commercial-usage-metering-jobs"}) > 0
           labels: { severity: warning, sev: SEV-3, team: commercial }
           annotations:
             summary: Entitlements answered 4xx client errors

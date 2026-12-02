@@ -8,13 +8,13 @@ Every series carries the const labels `domain="commercial"`, `service="commercia
 |---|---|---|---|
 | `commercial_usage_metering_addon_settlement_pending_max_age_seconds` | gauge | — | Age of the oldest pending add-on settlement (0 when none). |
 | `commercial_usage_metering_addon_settlements_failed` | gauge | — | Add-on settlements in failed: an ENT-I3 client defect to fix and reset (LLD §20.4). |
-| `commercial_usage_metering_addon_settlements_total` | counter | `kind`, `outcome` | ENT-I3 settlement attempts, by kind and outcome (recorded, failed, retry). |
+| `commercial_usage_metering_addon_settlements_total` | counter | `kind`, `result` | ENT-I3 settlement attempts, by kind and result (recorded, failed, retry). |
 | `commercial_usage_metering_addon_tokens_reported_total` | counter | `kind` | Add-on tokens recorded by Entitlements through ENT-I3, by kind. |
 | `commercial_usage_metering_api_sample_failures_total` | counter | — | API counter reads that failed (samples skipped, §8.2). |
 | `commercial_usage_metering_ceiling_mismatch` | gauge | `kind` | Tenants whose token ceiling read back differs from V + Sc, by kind. |
 | `commercial_usage_metering_ceiling_missing_max_age_seconds` | gauge | — | Age of the oldest missing token ceiling. |
-| `commercial_usage_metering_ceiling_reads_total` | counter | `outcome` | Token-ceiling read-backs from the rate-limit Valkey, by outcome. |
-| `commercial_usage_metering_entitlements_requests_total` | counter | `route`, `outcome` | Calls to Entitlements ENT-I1 and ENT-I3, by route and outcome. |
+| `commercial_usage_metering_ceiling_reads_total` | counter | `result` | Token-ceiling read-backs from the rate-limit Valkey, by result. |
+| `commercial_usage_metering_entitlements_requests_total` | counter | `contract`, `result` | Calls to Entitlements ENT-I1 and ENT-I3, by contract and result. |
 | `commercial_usage_metering_ingest_duplicates_total` | counter | — | Usage records already counted (same month and call_id, UE-1). |
 | `commercial_usage_metering_ingest_lag_seconds` | gauge | — | Age of the oldest message in the last batch received. |
 | `commercial_usage_metering_ingest_payer_missing_total` | counter | — | Usage records without payer, counted as tenant (LLD §7.3.1). |
@@ -29,6 +29,6 @@ Every series carries the const labels `domain="commercial"`, `service="commercia
 | `commercial_usage_metering_quota_events_total` | counter | `type`, `resource` | Quota events enqueued (new in quota_event_log), by type and resource. |
 | `commercial_usage_metering_reconciliation_delta_tokens` | gauge | `provider` | Ingested minus provider tokens of the last completed reconciliation run, by provider. |
 | `commercial_usage_metering_reconciliation_over_threshold_findings` | gauge | `provider` | Over-threshold findings of the last completed reconciliation run, by provider. |
-| `commercial_usage_metering_render_applies_total` | counter | `target`, `outcome` | Configuration applies, by target and outcome. |
+| `commercial_usage_metering_render_applies_total` | counter | `target`, `result` | Configuration applies, by target and result. |
 | `commercial_usage_metering_restores_held` | gauge | `resource` | Counters waiting for TenantQuotaRestored, by resource. |
 | `commercial_usage_metering_tokens_ingested_total` | counter | `payer`, `task_class`, `plan` | Tokens counted, by payer, task class and plan. |

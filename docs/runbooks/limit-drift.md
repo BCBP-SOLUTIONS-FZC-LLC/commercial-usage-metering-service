@@ -9,7 +9,7 @@ This service renders Entitlements' limits to the ingress (`ingress_api`) and, on
    GET /api/v1/operator/usage/sync-drift?limit=100     # platform_operator, x-tenant-id = nil UUID
    ```
    It lists targets whose acknowledged version trails the desired one, and `gateway_tokens` rows with a ceiling mismatch (`mismatch_since`), worst lag first.
-2. **`render_applies_total{outcome="failed"|"timeout"}` with no `acknowledged`:** the configuration API or the enforcement replicas are not applying. Page the owner: the AI team for the Gateway, Platform edge for the ingress. `limit_sync_state.last_error` holds the last error per tenant and target.
+2. **`render_applies_total{result="failed"|"timeout"}` with no `acknowledged`:** the configuration API or the enforcement replicas are not applying. Page the owner: the AI team for the Gateway, Platform edge for the ingress. `limit_sync_state.last_error` holds the last error per tenant and target.
 3. **Force one tenant** after the target recovers: UM-O5.
    ```bash
    POST /api/v1/operator/tenants/:id/usage/limit-sync   {"reason": "..."}   Idempotency-Key: <uuid>

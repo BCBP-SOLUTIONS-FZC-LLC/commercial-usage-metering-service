@@ -148,7 +148,7 @@ hdr "Label vocabulary compliance"
 # Approved label vocabulary (Platform Observability Standard, Tier 3).
 # This service's Tier 3 labels from LLD §11.2, plus consumer and event_type,
 # the Tier 1 labels the platform libraries use. Add one only with an LLD change.
-APPROVED_LABELS="source payer reason beyond_window task_class plan target outcome kind type resource provider route consumer event_type"
+APPROVED_LABELS="source payer reason beyond_window task_class plan target result contract kind type resource provider consumer event_type"
 
 TMPLAB=$(mktemp)
 # Extract labels from both styles:

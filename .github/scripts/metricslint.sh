@@ -14,6 +14,10 @@ echo "::group::Metrics registry lint"
 bash .github/scripts/metrics-registry-lint.sh
 echo "::endgroup::"
 
+echo "::group::Dashboards, alerts, HPA rules and runbooks reference only registered names"
+go run github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/cmd/metricslint refs -deny-deprecated deploy docs/runbooks docs/observability
+echo "::endgroup::"
+
 echo "::group::Metric registry document"
 python3 .github/scripts/metric-registry-doc.py --check
 echo "::endgroup::"
