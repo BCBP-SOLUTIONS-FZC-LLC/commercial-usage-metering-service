@@ -3,7 +3,7 @@
 #   produced topic  usage-events
 #   owned queues    gateway-usage-q, entitlement-usage-q, tenant-usage-q,
 #                   membership-usage-q, each with a -dlq (maxReceiveCount 5)
-#   upstream topics model-gateway-usage (proposed, LD-104), entitlement-events,
+#   upstream topics gateway-events (the AI team's, B-71), entitlement-events,
 #                   iam-tenant-events, iam-membership-events — created here so the
 #                   subscriptions exist locally; in AWS they belong to their owners.
 #   Glue registry   usage-events with one schema per produced event, named
@@ -16,12 +16,12 @@ aws_() { aws --region "$REGION" "$@"; }
 
 topic_arn() { echo "arn:aws:sns:${REGION}:${ACCOUNT}:$1"; }
 
-for t in usage-events model-gateway-usage entitlement-events iam-tenant-events iam-membership-events; do
+for t in usage-events gateway-events entitlement-events iam-tenant-events iam-membership-events; do
   aws_ sns create-topic --name "$t" >/dev/null
 done
 
-subscribe() { # queue topic
-  local q="$1" topic="$2"
+subscribe() { # queue topic [filter-policy-json]
+  local q="$1" topic="$2" filter="${3:-}"
   local dlq_url dlq_arn q_url q_arn
   dlq_url=$(aws_ sqs create-queue --queue-name "${q}-dlq" --query QueueUrl --output text)
   dlq_arn=$(aws_ sqs get-queue-attributes --queue-url "$dlq_url" --attribute-names QueueArn --query Attributes.QueueArn --output text)
@@ -29,11 +29,14 @@ subscribe() { # queue topic
     --attributes "{\"RedrivePolicy\":\"{\\\"deadLetterTargetArn\\\":\\\"${dlq_arn}\\\",\\\"maxReceiveCount\\\":\\\"5\\\"}\"}" \
     --query QueueUrl --output text)
   q_arn=$(aws_ sqs get-queue-attributes --queue-url "$q_url" --attribute-names QueueArn --query Attributes.QueueArn --output text)
+  local attrs="RawMessageDelivery=true"
+  [ -n "$filter" ] && attrs="${attrs},FilterPolicy=${filter}"
   aws_ sns subscribe --topic-arn "$(topic_arn "$topic")" --protocol sqs \
-    --notification-endpoint "$q_arn" --attributes RawMessageDelivery=true >/dev/null
+    --notification-endpoint "$q_arn" --attributes "$attrs" >/dev/null
 }
 
-subscribe gateway-usage-q     model-gateway-usage
+# The topic may carry other event types; only the usage record is ours (B-70).
+subscribe gateway-usage-q     gateway-events '{"EventType":["ModelCallCompleted"]}'
 subscribe entitlement-usage-q entitlement-events
 subscribe tenant-usage-q      iam-tenant-events
 subscribe membership-usage-q  iam-membership-events
