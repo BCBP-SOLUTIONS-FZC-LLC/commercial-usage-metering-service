@@ -173,7 +173,7 @@ Every change traces to an LLD section; cite it in the PR. If the code must diffe
 | Integration | `test/integration/` (`-tags=integration`) | Yes | Cross-service; the Entitlements contract test runs only when `ENTITLEMENTS_CONTRACT_URL` and `ENTITLEMENTS_CONTRACT_DB` are set |
 | E2E | `test/e2e/` (`-tags=e2e`) | Yes | The router wired as in `cmd/server` |
 | Helm | `test/helm/` (`-tags=helm`) | No | Pod identity, the CD-19 access matrix, secrets per process, CronJobs, routes, guards, alerts and their runbooks (`make test-helm`) |
-| Smoke | `make test-smoke` | No (image only) | CI-only: the built image starts, exits non-zero on missing required env vars (`.github/scripts/smoke-tests.sh`) |
+| Smoke | `make test-smoke` | No (image only) | CI-only: the built image is ≤ 200 MB and exits non-zero on missing required env vars (`.github/scripts/smoke-tests.sh`) |
 
 All unit tests must pass without Docker (`make test-unit`). Run the race detector before a PR (`make race`; `make ci` does it through `test-ci`).
 
