@@ -105,7 +105,7 @@
 - from:
     - namespaceSelector:
         matchLabels:
-          kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace }}
+          kubernetes.io/metadata.name: {{ .Values.networkPolicy.scrapeNamespace }}
   ports:
     - { port: 9090, protocol: TCP }
 {{- end }}

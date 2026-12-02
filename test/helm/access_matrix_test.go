@@ -108,7 +108,7 @@ func TestAuthorizationPolicy_MeshScrape(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Errorf("mesh scrape: no monitoring-namespace rule on 9090: %v", rules(t, api))
+		t.Errorf("mesh scrape: no observability-namespace rule on 9090: %v", rules(t, api))
 	}
 	pa := find(render(t, "values-prod.yaml", "--set", "metrics.scrapeMode=mesh"), "PeerAuthentication", serviceName)
 	if _, ok := dig(pa, "spec")["portLevelMtls"]; ok {

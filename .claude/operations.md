@@ -12,7 +12,7 @@ Security, observability, configuration, deployment, testing and integration poin
 
 ### 10.2 Network isolation
 
-Ingress: the Envoy gateway (tenant and operator routes), Entitlements' API and reconciler pods (`/api/v1/internal/*`), Billing (UM-I1), monitoring (`/metrics`). Egress: Postgres (via PgBouncer), Entitlements, the rate-limit Valkey (read-only user), SNS/SQS/Glue, S3 (reconciliation bucket), Audit Log (AL-5), the configuration APIs. **No egress to IAM** (USG-INV-11). Detail and rationale: LLD §10.2.
+Ingress: the Envoy gateway (tenant and operator routes), Entitlements' API and reconciler pods (`/api/v1/internal/*`), Billing (UM-I1), observability (`/metrics`). Egress: Postgres (via PgBouncer), Entitlements, the rate-limit Valkey (read-only user), SNS/SQS/Glue, S3 (reconciliation bucket), Audit Log (AL-5), the configuration APIs. **No egress to IAM** (USG-INV-11). Detail and rationale: LLD §10.2.
 
 ### 10.3 Input validation
 

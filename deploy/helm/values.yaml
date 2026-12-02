@@ -180,7 +180,7 @@ migrate:
 networkPolicy:
   enabled: true
   gatewayNamespace: envoy-gateway-system   # D-H2, see istio.gatewayPrincipal
-  monitoringNamespace: monitoring
+  scrapeNamespace: monitoring   # the cluster namespace Prometheus scrapes /metrics from
   observabilityNamespace: observability    # OTel collector (4317), Pushgateway (9091)
   istioNamespace: istio-system             # istiod (15012)
   entitlementsNamespace: commercial
@@ -245,7 +245,7 @@ gateway:
 metrics:
   # plaintext: Prometheus outside the mesh; the metrics port alone is
   # PERMISSIVE (it serves /metrics only, and the NetworkPolicy admits only
-  # the monitoring namespace). mesh: Prometheus has a sidecar; STRICT on
+  # the observability namespace). mesh: Prometheus has a sidecar; STRICT on
   # every port and its namespace is matched by the AuthorizationPolicy.
   scrapeMode: plaintext
 

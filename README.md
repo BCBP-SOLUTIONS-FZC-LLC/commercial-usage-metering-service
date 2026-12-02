@@ -583,7 +583,7 @@ ENTITLEMENTS_BASE_URL                        (worker, jobs, api for UM-I2 and UM
 | API gateway (Envoy) | UM-T1, UM-O1 to UM-O7 | Injects the identity headers; operator routes on the `platform` JWT provider |
 | Entitlements (API and reconciler pods) | UM-I1, UM-I2 | mTLS principal; the reconciler pod needs a native sidecar under STRICT mTLS |
 | Billing | UM-I1 | `GET` only; no caller yet |
-| Monitoring | `/metrics` | Port 9090 |
+| Observability | `/metrics` | Port 9090 |
 
 ### 3. Async event dependencies
 

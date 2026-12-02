@@ -27,7 +27,7 @@ spec:
 ---
 # Ingest on its lag (age of the oldest message in each pod's last batch; the
 # adapter takes max() across pods): prometheus-adapter external metric
-# (deploy/monitoring/prometheus-adapter-rule.yaml).
+# (deploy/observability/prometheus-adapter-rule.yaml).
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
