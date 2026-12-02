@@ -85,8 +85,16 @@ func run(job string) error {
 	if err != nil {
 		return fmt.Errorf("init logger: %w", err)
 	}
-	_ = gincommon.ObservabilityMiddlewares(gincommon.Config{Logger: log, ServiceName: envx.String("SERVICE_NAME", serviceName),
-		Domain: "commercial", Environment: appEnv})
+	svcName := envx.String("SERVICE_NAME", serviceName)
+	shutdownTracing, err := gincommon.InitTracingWithConfig(gincommon.TracingConfig{
+		ServiceName: svcName, BuildVersion: envx.String("BUILD_VERSION", "unknown"), Domain: "commercial", Environment: appEnv, Logger: log,
+	})
+	if err != nil {
+		return fmt.Errorf("init tracing: %w", err)
+	}
+	defer shutdownTracing() // flushes the run's spans before the pod exits
+	_ = gincommon.ObservabilityMiddlewares(gincommon.Config{Logger: log, ServiceName: svcName,
+		BuildVersion: envx.String("BUILD_VERSION", "unknown"), Domain: "commercial", Environment: appEnv})
 	metrics.Register()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

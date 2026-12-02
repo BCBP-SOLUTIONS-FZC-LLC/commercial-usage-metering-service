@@ -61,3 +61,16 @@ linters:
           msg: "construct connections only via pgcommon.NewPool — never a bare pgx.Connect"
         - pattern: 'sql\.Open$'
           msg: "this service uses pgx/pgcommon, not database/sql"
+        # Logs, metrics and traces go through platform-gincommon only: its
+        # logger (pkg/logger), its metric constructors (gincommon.New*Vec,
+        # registered on gincommon.MetricsRegisterer) and its tracer
+        # (gincommon.NewTracer / NewSpanTracer). The one direct client_golang
+        # use is the Pushgateway client in internal/adapter/outbound/metrics/push.go.
+        - pattern: '^slog\.'
+          msg: "log through platform-gincommon's logger (pkg/logger), not log/slog"
+        - pattern: '^log\.(Print|Fatal|Panic)'
+          msg: "log through platform-gincommon's logger (pkg/logger), not the standard log package"
+        - pattern: '^prometheus\.(New|MustRegister|DefaultRegisterer|Register)'
+          msg: "create metrics with gincommon.NewCounterVec/NewGaugeVec/NewHistogramVec (gincommon.MetricsRegisterer), not prometheus directly"
+        - pattern: '^otel\.(Tracer|GetTracerProvider|SetTracerProvider)'
+          msg: "start spans with gincommon.NewTracer / NewSpanTracer, not the OpenTelemetry API directly"

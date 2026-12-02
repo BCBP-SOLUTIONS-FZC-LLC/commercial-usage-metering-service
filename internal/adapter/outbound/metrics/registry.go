@@ -32,7 +32,6 @@ import (
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
-	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/port"
@@ -41,43 +40,43 @@ import (
 var (
 	once sync.Once
 
-	IngestRecordsTotal      *prometheus.CounterVec
-	IngestDuplicatesTotal   prometheus.Counter
-	IngestPayerMissingTotal prometheus.Counter
-	IngestRejectedTotal     *prometheus.CounterVec
-	IngestLagSeconds        prometheus.Gauge
-	LateRecordsTotal        *prometheus.CounterVec
-	TokensIngestedTotal     *prometheus.CounterVec
-	QuotaEventsTotal        *prometheus.CounterVec
+	IngestRecordsTotal      *gincommon.CounterVec
+	IngestDuplicatesTotal   gincommon.Counter
+	IngestPayerMissingTotal gincommon.Counter
+	IngestRejectedTotal     *gincommon.CounterVec
+	IngestLagSeconds        gincommon.Gauge
+	LateRecordsTotal        *gincommon.CounterVec
+	TokensIngestedTotal     *gincommon.CounterVec
+	QuotaEventsTotal        *gincommon.CounterVec
 
 	// EntitlementsRequestsTotal counts ENT-I1 / ENT-I3 calls by outcome
 	// (§11.2). client_error raises UsageMeteringEntitlementsClientError (§11.3).
-	EntitlementsRequestsTotal *prometheus.CounterVec
+	EntitlementsRequestsTotal *gincommon.CounterVec
 
 	// Worker: limit path and read-back (§8.2, §8.4, §8.4.1). The alerts
 	// UsageMeteringTokenCeilingMismatch and …Missing read ceiling_mismatch
 	// and ceiling_missing_max_age_seconds (§11.3).
-	LimitRenderLatencySeconds   *prometheus.HistogramVec
-	LimitVersionDrift           *prometheus.GaugeVec
-	RenderAppliesTotal          *prometheus.CounterVec
-	CeilingMismatch             *prometheus.GaugeVec
-	CeilingMissingMaxAgeSeconds prometheus.Gauge
-	CeilingReadsTotal           *prometheus.CounterVec
-	RestoresHeld                *prometheus.GaugeVec
-	APISampleFailuresTotal      prometheus.Counter
+	LimitRenderLatencySeconds   *gincommon.HistogramVec
+	LimitVersionDrift           *gincommon.GaugeVec
+	RenderAppliesTotal          *gincommon.CounterVec
+	CeilingMismatch             *gincommon.GaugeVec
+	CeilingMissingMaxAgeSeconds gincommon.Gauge
+	CeilingReadsTotal           *gincommon.CounterVec
+	RestoresHeld                *gincommon.GaugeVec
+	APISampleFailuresTotal      gincommon.Counter
 
 	// Period close and settlements (§8.6, §8.7, §9.4).
-	PeriodsOverdue             prometheus.Gauge
-	PeriodCloseDurationSeconds prometheus.Observer
-	AddonSettlementsTotal      *prometheus.CounterVec
-	AddonTokensReportedTotal   *prometheus.CounterVec
+	PeriodsOverdue             gincommon.Gauge
+	PeriodCloseDurationSeconds interface{ Observe(float64) }
+	AddonSettlementsTotal      *gincommon.CounterVec
+	AddonTokensReportedTotal   *gincommon.CounterVec
 
 	// Reconciliation and partitions (§8.11, §11.3, UE-3).
-	ReconciliationDeltaTokens           *prometheus.GaugeVec
-	ReconciliationOverThresholdFindings *prometheus.GaugeVec
-	PartitionDefaultRows                prometheus.Gauge
-	AddonSettlementsFailed              prometheus.Gauge
-	AddonSettlementPendingMaxAgeSeconds prometheus.Gauge
+	ReconciliationDeltaTokens           *gincommon.GaugeVec
+	ReconciliationOverThresholdFindings *gincommon.GaugeVec
+	PartitionDefaultRows                gincommon.Gauge
+	AddonSettlementsFailed              gincommon.Gauge
+	AddonSettlementPendingMaxAgeSeconds gincommon.Gauge
 )
 
 func must[T any](v T, err error) T {

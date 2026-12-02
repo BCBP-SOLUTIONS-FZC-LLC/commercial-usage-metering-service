@@ -11,6 +11,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"os"
 	"strings"
 	"time"
@@ -62,6 +63,9 @@ func baseConfig(dsn, poolName string, timeout time.Duration, log Log) pgcommon.C
 	cfg.PGBouncerMode = true
 	cfg.StatementTimeout = timeout
 	cfg.Logger = NewLoggerAdapter(log)
+	// Query, batch and copy spans export through gincommon's TracerProvider,
+	// the same one as the HTTP spans.
+	cfg.Tracer = gincommon.NewSpanTracer("commercial-usage-metering/postgres")
 	return cfg
 }
 
