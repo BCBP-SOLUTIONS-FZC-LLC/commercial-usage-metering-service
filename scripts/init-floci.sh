@@ -35,9 +35,12 @@ subscribe() { # queue topic [filter-policy-json]
     --notification-endpoint "$q_arn" --attributes "$attrs" >/dev/null
 }
 
-# The topic may carry other event types; only the usage record is ours (B-70).
+# The topics may carry other event types; only ours are delivered (B-70).
+# entitlement-usage-q filters on the wire type `tenant_entitlements_changed`,
+# not the LLD/AsyncAPI message name; the PascalCase name would drop every
+# message (R-6, Entitlements domain/event.go:15).
 subscribe gateway-usage-q     gateway-events '{"EventType":["ModelCallCompleted"]}'
-subscribe entitlement-usage-q entitlement-events
+subscribe entitlement-usage-q entitlement-events '{"EventType":["tenant_entitlements_changed"]}'
 subscribe tenant-usage-q      iam-tenant-events
 subscribe membership-usage-q  iam-membership-events
 

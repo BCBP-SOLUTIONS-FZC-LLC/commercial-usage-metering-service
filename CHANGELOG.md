@@ -40,7 +40,8 @@ This service has never been deployed to any environment: there is no released ve
 
 - The dev-only `ENTITLEMENTS_SERVICE_TOKEN` is no longer an optional env var on staging and prod pods: `optionalSecretKeys` is empty in the base values, set in `values-dev.yaml`, and the chart fails to render it outside dev (test in `test/helm`).
 - The ENT-I3 timeout comment now says Entitlements no longer waits on IAM; the 12 s value is unchanged.
-- Open: `entitlement-usage-q` filter must use `tenant_entitlements_changed` (R-6); turn `FEATURE_ADDON_DRAWDOWN` on before Entitlements' `FEATURE_ADDON_EXPIRY_SETTLEMENT`; re-run the contract test against Entitlements `ab18f6b` before the first deploy.
+- `scripts/init-floci.sh` subscribes `entitlement-usage-q` with the filter `{"EventType":["tenant_entitlements_changed"]}` (it had none; R-6). Nothing is deployed to production, so there is no AWS subscription to change; the AWS provisioning must use the same filter.
+- Open: turn `FEATURE_ADDON_DRAWDOWN` on before Entitlements' `FEATURE_ADDON_EXPIRY_SETTLEMENT`; re-run the contract test against Entitlements `ab18f6b` before the first deploy.
 
 ### Fixed (2026-12-03 — production-readiness review, LLD B-77)
 
