@@ -1,6 +1,17 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
+# =============================================================================
+# commercial-usage-metering .gitignore
 #
+# Deny-list, grouped by where the files come from. Two rules to keep in mind:
+#   * Anchor a binary name with a leading slash. A bare `server` would also match
+#     the cmd/server/ DIRECTORY at any depth and silently hide real source files.
+#   * Never ignore something a clean checkout needs to build or test:
+#     .env-example, .docker-digests, .coverage/.gitkeep, docs/swagger/ and
+#     test/helm/testdata/ are tracked on purpose.
+# Check a change with:  git ls-files -ci --exclude-standard   (must print nothing)
+# Allow-list alternative: github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
+# =============================================================================
+
+# ── Go build outputs ─────────────────────────────────────────────────────────
 # Binaries for programs and plugins
 *.exe
 *.exe~
@@ -8,16 +19,40 @@
 *.so
 *.dylib
 
+# `make build` writes the five commands (server, migrate, ingest, worker, jobs) here.
+bin/
+
+# Root-level binaries from `go build ./cmd/<name>` run without -o (see the note above).
+/server
+/ingest
+/worker
+/jobs
+/migrate
+
+# Release binaries and their checksums, written to the working directory by
+# .github/scripts/prepare-release-binary.sh (commercial-usage-metering_<tag>_<os>_<arch>[.exe][.sha256]).
+/commercial-usage-metering_*
+/release-asset.name
+
 # Test binary, built with `go test -c`
 *.test
 
-# Code coverage profiles and other test artifacts
+# ── Test and coverage artifacts ──────────────────────────────────────────────
+# Coverage profiles and other test artifacts
 *.out
 coverage.*
 !coverage.go
 *.coverprofile
 profile.cov
 
+# .coverage/ holds the per-suite profiles `make test-ci` writes and merges into
+# coverage.out. The directory is tracked via .gitkeep (the Makefile and the
+# merge script expect it); the generated files are not.
+.coverage/*.out
+.coverage/*.raw
+.coverage/*.exitcode
+
+# ── Go tooling ───────────────────────────────────────────────────────────────
 # Dependency directories (remove the comment below to include it)
 # vendor/
 
@@ -25,37 +60,47 @@ profile.cov
 go.work
 go.work.sum
 
-# env file
+# ── Secrets and local configuration ──────────────────────────────────────────
+# .env is created by `make setup` from .env-example (which IS tracked). It holds
+# local DSNs and tokens: never commit it. The guard hook also blocks edits to it.
 .env
+.env.local
+.env.*.local
 
-# Editor/IDE
-# .idea/
-# .vscode/
+# Private-module token for Docker builds (`--secret id=go_private_token`).
 .go_private_token
 
-# Build outputs
-bin/
+# ── Helm ─────────────────────────────────────────────────────────────────────
+# `helm dependency build` / `helm package` outputs; the chart has no sub-charts.
+deploy/helm/charts/
+deploy/helm/Chart.lock
+*.tgz
 
-# .coverage/ holds per-suite profiles written by test-ci; track the directory
-# via .gitkeep but ignore the generated files.
-.coverage/*.out
-.coverage/*.raw
-.coverage/*.exitcode
+# ── Release and supply-chain artifacts ───────────────────────────────────────
+# SBOMs and provenance generated locally (CI uploads them as workflow artifacts).
+sbom-*
+provenance-*
+*.cdx.json
+*.intoto.jsonl
 
-# Root-anchored service binaries (a bare name would also hide cmd/<name>/).
-/server
-/ingest
-/worker
-/jobs
-/migrate
+# ── Scratch and tool output ──────────────────────────────────────────────────
+# Staged schema copies (`make schema-register` / CI) and other temporary files.
+.tmp/
+.tmp-*
+*.log
 
-# macOS
+# ── OS ───────────────────────────────────────────────────────────────────────
 .DS_Store
+Thumbs.db
 
-# Claude Code runtime files
+# ── Editors and IDEs ─────────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*~
+
+# ── Claude Code runtime files (not project code) ─────────────────────────────
+# Project settings, hooks, agents and the schema notes under .claude/ ARE tracked.
 .claude/worktrees/
 .claude/scheduled_tasks.lock
 .claude/settings.local.json
-
-# Staged schema copies (make schema-register / CI)
-.tmp/

@@ -23,7 +23,8 @@ it first. If none is given, say so and stop.
 ## Documents to check
 
 - `docs/lld/commercial-lld-usage-metering-service.md`: the approved design. Code that departs from it is either a defect or needs an LLD revision. Report which, citing the section.
-- `.claude/CLAUDE.md` and the other `.claude/*.md`: must describe the code as built, phase by phase. Claims about unbuilt parts must say so.
+- `.claude/CLAUDE.md` and the other `.claude/*.md` (`architecture.md`, `key-files.md`, `api-caching-events.md`, `request-flows.md`, `operations.md`, `database-schema.md`): must describe the code as built. Claims about unbuilt parts must say so. A file listed in `architecture.md` or `key-files.md` that no longer exists, or a path that moved, is a finding.
+- `ARCHITECTURE.md`, `CONTRIBUTING.md`, `VERSIONING.md` (the contract table against routes, events, env vars, metrics, alerts and Helm keys) and `.github/README.md` (workflows, scripts, secrets) and `.githooks/README.md`.
 - `README.md`, `CHANGELOG.md` (an `[Unreleased]` entry for every behaviour change), `docs/observability/`, `docs/runbooks/` (when present).
 - `.env-example` and `deploy/helm/values*.yaml` against the env vars the code reads.
 

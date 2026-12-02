@@ -7,7 +7,7 @@
 #   3. RLS-6 — a non-LOCAL SET app.tenant_id (leaks tenant across PgBouncer).
 #   4. database/sql, pgxpool.New*/Connect, pgx.Connect in production Go.
 #   5. check-forbidden-events-bypass — the AWS SNS/SQS SDK imported outside
-#      cmd/{server,ingest,worker,jobs}/main.go.
+#      cmd/server/main.go.
 #   6. check-events-platform — outbox.Enqueue* outside
 #      internal/adapter/outbound/eventbus/publisher.go.
 #   7. arch-lint — internal/core/* importing an adapter (LLD §3.2).
@@ -73,9 +73,9 @@ if $is_prod_go; then
     block "check-database-access" "construct pools only via pgcommon.NewPool (internal/adapter/outbound/postgres/db.go) — never pgxpool directly."
   fi
   # 5. SNS/SQS SDK only in the process wiring files
-  if ! [[ "$path" =~ /cmd/(server|ingest|worker|jobs)/main\.go$ ]] \
+  if ! [[ "$path" =~ /cmd/server/main\.go$ ]] \
     && grep -Eq '"github\.com/aws/aws-sdk-go-v2/service/(sns|sqs)(/[a-z0-9]+)*"' <<<"$content"; then
-    block "events-bypass" "only cmd/{server,ingest,worker,jobs}/main.go may import the SNS/SQS SDK (to hand a client to platform-events). Publish via port.EventPublisher, consume via the registered platform-events handler."
+    block "events-bypass" "only cmd/server/main.go may import the SNS/SQS SDK (to hand a client to platform-events). Publish via port.EventPublisher, consume via the registered platform-events handler."
   fi
   # 6. Outbox enqueue only in eventbus/publisher.go
   if [[ "$path" != */internal/adapter/outbound/eventbus/publisher.go ]] \

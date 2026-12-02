@@ -6,7 +6,7 @@
 # Host ports are offset so this runs alongside IAM and Entitlements:
 #   pgbouncer 5436, postgres 5437, valkey 6385, floci 4571, app 8083/9093.
 # No local rate-limit Valkey (LLD §18.3): leave APICOUNT_VALKEY_URL unset and the
-# worker's ceiling check reports outcome=error (no mismatch).
+# worker's ceiling check reports result=error (no mismatch).
 services:
   app:
     build:

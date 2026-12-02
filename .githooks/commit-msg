@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# =============================================================================
+# commit-msg: the commit style in CONTRIBUTING.md.
+#
+#   * a non-empty subject (BLOCKS)
+#   * a subject of 72 characters or fewer (warns)
+#   * a blank line between the subject and the body (warns)
+#   * merge, revert, fixup and squash messages are left alone
+#
+# git commit --no-verify skips it. Installed with the other hooks by
+# `make setup` / `make install-hooks`. See .githooks/README.md.
+# =============================================================================
+set -euo pipefail
+
+msg_file="$1"
+subject="$(sed -n '/^[^#]/{p;q;}' "$msg_file")"
+
+case "$subject" in
+  "Merge "* | "Revert "* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+esac
+
+if [ -z "${subject// /}" ]; then
+  echo "[commit-msg] BLOCKED: the commit message has no subject line." >&2
+  exit 1
+fi
+
+len="${#subject}"
+if [ "$len" -gt 72 ]; then
+  echo "[commit-msg] warning: the subject is $len characters; keep it to 72 or fewer (CONTRIBUTING.md, Commit style)." >&2
+fi
+
+second="$(grep -v '^#' "$msg_file" | sed -n '2p')"
+if [ -n "${second// /}" ]; then
+  echo "[commit-msg] warning: leave a blank line between the subject and the body." >&2
+fi
+exit 0

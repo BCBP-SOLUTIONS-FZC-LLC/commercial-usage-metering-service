@@ -2,33 +2,95 @@
 
 All notable changes to this service are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows SemVer ([VERSIONING.md](VERSIONING.md)).
 
-The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commercial-lld-usage-metering-service.md`, rev 0.5; plan in `docs/usage-metering-implementation-prompt.md`). It has never been deployed, so everything is under `[Unreleased]`.
+This service has never been deployed to any environment: there is no released version yet, so everything lives under `[Unreleased]`. The file records what is true now and what is still outstanding, newest first. The build itself followed phases P0 to P8 from the approved LLD (`docs/lld/commercial-lld-usage-metering-service.md`, rev 0.5; plan in `docs/usage-metering-implementation-prompt.md`); each phase's entry is kept below with its PR. Every change the build found against the LLD is listed in `docs/lld/rev-0.6-pending.md` (B-1 to B-76); the approved LLD itself is not edited during the build. Section titles carry the date and, where there is one, the PR or LLD change.
 
 ## [Unreleased]
 
-### Changed
+### Known go-live dependencies (open)
 
+- **Entitlements: `FEATURE_CONVERSION_RESET` (blocks rollout).** Both services default it to `true` (P-6; Entitlements PR #29). Do not deploy to an environment until Entitlements confirms `true` is deployed there. `false` is only ever set jointly, as a rollback; with the flags different, a conversion splits our period while the Gateway counter is not reset, and the `window_reset` restore resumes runs the Gateway still refuses (LLD §8.8).
+- **Audit Log: the `usage-audit-q` filter (blocks enabling period closes).** Do not enable period closes in a shared environment until Audit Log confirms the filter for `UsagePeriodClosed` is set there (D-33). A new `usage-events` type that should be audited is handed off to Audit Log before it is published.
+- **AWS topology and Glue (blocks a staging deploy).** The topic, the four queues with DLQs, the subscriptions with raw delivery and the `EventType = ModelCallCompleted` filter on `gateway-usage-q`, and the registration of the `usage-events` schemas in CI are not built (`deploy/messaging`, LLD rev 0.6 B-70). The api refuses to start without its Glue schemas.
+- **AI team: the usage feed.** The feed stays off until the AI team says it is live; `INGEST_REQUIRE_PAYER` stays off until then. Open with them: the production Gateway routes (they must set `preserveXRequestID` for `call_id` to be the caller's id), the eight Bedrock `backend` values and the inference-profile question (with Product), and the Gateway allow-list contract (UM-OQ-11; `GATEWAY_CONFIG_BASE_URL` stays unset until it is agreed). `UsageMeteringFeedSilent` renders only when Prometheus scrapes the Gateway's `gen_ai_server_request_duration_seconds` and `prometheusRule.gatewayTrafficExpr` is set.
+- **Finance and Billing: the rerank billing unit.** Rerank carries no token count; if it is to be reconciled, its billing unit must come from them.
+- **Entitlements contract test.** Re-run `test/integration/entitlements_contract_test.go` against a real Entitlements before the first deployment to each environment ([results](docs/contract-findings/2026-12-01-entitlements-contract-test-results.md)).
+- **platform-gincommon gaps (reported, not worked around).** Error responses never carry `tenantId` (gincommon takes it only from its verified `RequestContext`, and this service reads `x-tenant-id` itself); the `swag` spec is Swagger 2.0 and cannot take gincommon's OpenAPI 3 `problem.OpenAPIComponents()`, so error responses are not yet in the spec; there is no Pushgateway helper, so `metrics/push.go` keeps the one direct `client_golang` use.
+- **Not run:** `scripts/init-floci.sh` was changed for the `gateway-events` topic and the filter but not run against floci.
+
+### Added (2026-12-02 — the `.claude` agent notes)
+
+- **Five reference notes under `.claude/`**, the set `CLAUDE.md` and the build plan always named: `architecture.md` (the package tree with each file's purpose, layer rules, pools), `key-files.md` (the critical files and what to know before touching them), `api-caching-events.md` (routes, authorization, status codes, "no cache of our own", consumed and produced events), `request-flows.md` (ingest, quota, limit path, add-on accounting, close, settlement, conversion, reconciliation, concurrency, retention) and `operations.md` (security, SLOs, the 26 metrics and the alerts with their runbooks, configuration, deployment, testing, integration points). `CLAUDE.md` now indexes them.
+- **Agents:** `invariant-reviewer` gains "How to check" and a severity scale and its invariant numbering is fixed (it had a stray `15a`); `docs-consistency-reviewer` also checks the new notes, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `VERSIONING.md` and the `.github` and `.githooks` READMEs.
+
+### Changed (2026-12-02 — git hooks: guards, a commit-msg hook and a README)
+
+- **`pre-commit`** now refuses a commit on `main` (`ALLOW_COMMIT_ON_MAIN=1` overrides), a staged `.env` or `.go_private_token`, and a change to a migration already on `origin/main`; it runs `arch-lint`, `invariant-checks` and `check-metrics` besides `tidy`, `fmt-check`, `lint` and the Swagger drift check; it skips the Go gates for a docs-only commit; and it reminds you of the CHANGELOG when production code is staged without it. About 15 seconds with Go changes.
+- **New `commit-msg`** hook: blocks an empty subject, warns past 72 characters or without a blank line before the body.
+- **`pre-push`** refuses a direct push to `main` (`ALLOW_PUSH_MAIN=1`), keeps the Trivy scan (`SKIP_TRIVY=1`) and gains an opt-in `PREPUSH_FULL=1` that runs `make ci` first. The protected-branch guard is not skipped by `SKIP_TRIVY`.
+- **`make setup` / `make install-hooks`** install every hook in `.githooks/`, so the new hook is picked up; `.githooks/README.md` documents each hook, its switches and how to change one. The hook logic was exercised in a scratch repository with a stub `make`.
+
+### Changed (2026-12-02 — the Makefile is documented and complete; Glue schema targets)
+
+- **Header and per-target comments.** The Makefile opens with its purpose and the variables you may override (`JOB`, `TEST_POSTGRES_PARALLEL`, `COVERAGE_THRESHOLD`, `GO_PRIVATE_TOKEN`, `SCHEMA_GOV_IMAGE`, `GLUE_REGISTRY`, …), and every target says what it does, what it needs and which gate it belongs to.
+- **`make help` is grouped and complete** (Setup, Quality gates, Tests, Run locally, Build/image/chart, Contracts and docs, Housekeeping). It was missing `test-e2e`, `test-helm`, `helm-access-check`, `coverage-gate` and `docker-build`, said `helm-check` renders three value combinations (it renders the base and the dev, staging and prod overlays) and still described the schema registration targets as coming in phase P3.
+- **`make schema-register` and `make schema-verify`** (`scripts/glue-schemas.sh`): register the four produced events' schemas in the Glue registry (create or add a version, floci or real AWS), and check that each resolves to an `AVAILABLE` version, which is what the api's codec requires at start. Run `schema-verify` against an environment before deploying to it (LLD rev 0.6 B-70). The script's flow is tested with a stub `aws` CLI only; it has not run against floci or AWS (no `aws` CLI here, and port 4571 was in use).
+
+### Added (2026-12-02 — the AI team's forwarder message is a test fixture, #12)
+
+- **`TestForwarderMessage_IsAccepted`** runs the message captured from the AI team's raw-delivery queue (`internal/adapter/inbound/feed/testdata/forwarder_message.json`) through `events.Envelope` parsing, `DecodeEnvelope`, the ingest policy and the batch handler, and checks the envelope id is a UUID. It confirms the top-level `correlation_id` (a known platform-events envelope field) and `usage_reported` in `data` are accepted.
+- **Reply recorded** in `docs/contract-findings/2026-12-02-ai-team-envelope-reply.md`: what it settles (envelope, UUID v7 id, `EventType` attribute, tenant match) and what stays untested (their `eventcommon` tracks platform-events v2.2.1 while we consume v2.4.0; nothing has run on a real queue or against real SNS).
+
+### Changed (2026-12-02 — docs: README, ARCHITECTURE, CONTRIBUTING, `.claude`, CHANGELOG)
+
+- **README rewritten in detail** (mental model, every route, errors, local development and event testing, environment variables, integrations, deployment, cross-service dependencies), and the local floci topology follows the feed contract: the upstream topic is `gateway-events` and the `gateway-usage-q` subscription filters `EventType = ModelCallCompleted` with raw delivery (`scripts/init-floci.sh`; not run against floci, port 4571 was in use).
 - **Docs aligned** with the platform-library, events, Problem Details and observability changes: new `ARCHITECTURE.md`, README, CONTRIBUTING, `.claude/CLAUDE.md` and the review agents, `api/asyncapi.yaml` (the feed is an envelope), and LLD change B-76 in `docs/lld/rev-0.6-pending.md`. The approved LLD is unchanged, as the project rule requires.
+- **`ARCHITECTURE.md` is a detailed architecture document** (layer model, package dependency graph, request flow, the usage-feed hot path, the outbox, the limit path, close and settlement, data model, RLS, concurrency, observability, failure domains, invariants, deployment, testing, a consumer checklist and a threat model, with nine mermaid diagrams).
+- **This changelog is restructured** into dated, newest-first sections with a list of open go-live dependencies; the phase entries are kept with their PRs.
+
+### Changed (2026-12-02 — Enterprise Platform Observability Standard in CI, #10, LLD B-75)
+
 - **Enterprise Platform Observability Standard, enforced in CI.** `TestScrapeComplies` validates a live scrape (every metric this service emits) with `obsregistry.Validate`; it found four metrics whose `outcome` and `route` labels clashed with the central label vocabulary, so they are renamed: `result` (was `outcome`) on `entitlements_requests_total`, `render_applies_total`, `ceiling_reads_total` and `addon_settlements_total`, and `contract` (was `route`) on `entitlements_requests_total` (values unchanged; alerts, runbook and inventory updated; LLD change B-75; never deployed, so no parallel period). `make metrics-lint` now also runs `metricslint refs -deny-deprecated` over `deploy/` and the runbooks, and the naming check reads the gincommon constructors (it matched nothing before and passed vacuously).
+- **Inventory and allow-list:** `docs/observability/metric-registry.md` is regenerated, and `scripts/check-metrics.sh`'s label allow-list now names `result` and `contract` (and no longer `outcome` or `route`).
+
+### Changed (2026-12-02 — RFC 9457 Problem Details through platform-gincommon, #9, LLD B-74)
+
 - **RFC 9457 Problem Details, wholly through platform-gincommon** (no service-specific error model existed; the service already used `problem.MustType` and `AbortWithProblem`). All problem types now live in `internal/adapter/inbound/http/problems.go`; the error catalog is `docs/errors.md`. **Breaking for API consumers:** (1) validation failures use the platform's `platform/validation-failed` type (was `usage/validation-failed`), keep `errorCode` `VALIDATION_FAILED`, and list `validationErrors[{field, message}]` instead of one free-text `detail`; (2) a body over 16 KiB is `413`, not `400`; (3) a failing `/readyz` returns a problem (`503`, `SERVICE_UNAVAILABLE`, `detail` `readiness check failed: <name>`) instead of `{"status":"unhealthy","check":…}`; (4) a missing docs token on `/swagger` returns `401` with a problem body. Request bodies are decoded by `gincommon.ShouldBindJSON` (an empty, malformed or mistyped body is a field-level validation error). Every other business code is unchanged.
+- **Tests:** `problem_test.go` checks the content type, status, type, title, code and `traceId` on 404 (`ROUTE_NOT_FOUND`), 405, 401, 400 with field-level `validationErrors`, 413, a panic (a generic 500 with no leaked text), `TENANT_MISMATCH` and a preserved business code (`REASON_REQUIRED`); the two outdated oversize-body assertions now expect `413`.
+- **Docs:** `docs/errors.md` is the error catalog (service and platform codes, type URIs).
+
+### Changed (2026-12-02 — the usage feed through platform-events v2.4.0, #9, LLD B-73)
+
 - **Events, outbox and dedup go through platform-events only; platform-events v2.3.0 → v2.4.0** (the release built for our request, `docs/contract-findings/2026-12-02-platform-events-requests.md`). The usage feed is an `events.NewSQSBatchConsumer` handler with the envelope ids claimed by `inbox.Store.ProcessBatch`, so our own SQS receive loop, delete batches and queue-attribute reads are gone; the feed body must now be a platform envelope with a UUID id (LLD change B-73). The close job's drained check uses `QueueInspector.Stats`, `/readyz` uses `QueueInspector.Health`, and produced events are framed by `events.GlueCodec`. Only `cmd/server/main.go` imports the SQS SDK now (the guard script, hook and arch-lint no longer exempt the feed). New `port.BatchInbox` and a Postgres test for it.
-- **platform-pgcommon v2.0.2 → v2.1.0, platform-gincommon v2.7.0 → v2.8.0**, adopting what we asked for: `pgcommon.IsUnavailable` replaces our `pgconn.ConnectError` and `net.Error` checks (the `TODO(pgcommon)` is resolved); `MigrationDSNFromEnvStrict` replaces our own `MIGRATION_DATABASE_URL` reader (never the app DSN); `ConfigFromEnvWith` reads the system pool's `DATABASE_SYSTEM_URL` and its statement timeout (`PG_STATEMENT_TIMEOUT`, or `PG_JOB_STATEMENT_TIMEOUT` for jobs), so `postgres.StatementTimeout` is gone and `syspool.New` takes the timeout variable name and default. The stores use `pgcommon.Tx`, `Rows`, `TxOptions` and `ErrNoRows`: no production file imports `pgx` or `pgconn` any more, and a lint rule keeps it so. `leader.go` returns `errors.Join` of the health-check and lead errors (newer errcheck).
-- **Migration DSN renamed `DATABASE_MIGRATE_URL` → `MIGRATION_DATABASE_URL`** (the platform and sibling-service name; LLD change B-72). Read through `pgcommon.MigrationDSNFromEnv`, but an unset value stays an error instead of falling back to the app DSN. The Helm migrate Secret key is renamed with it. A `TODO(pgcommon)` marks the `pgconn.ConnectError` check for `pgcommon.IsConnectError()`.
-- **Database access goes through pgcommon only.** Already true in code (pools, transactions and retries, error classification, migrations, env defaults); a `forbidigo` rule now also rejects direct `pgx`/`pgxpool`/`pgconn` connect or config parse, `*pgconn.PgError` outside tests, the `stdlib` bridge and raw `Acquire`. The one `pgconn` use left is `*pgconn.ConnectError` in `markUnavailable`, which pgcommon has no helper for.
+- **The feed's contract narrows:** the body must be a platform envelope with a UUID `id` (bare records, arrays and an envelope nested in `data` are dead-lettered; `data` may be a record, `{"records":[…]}` or an array). `port.BatchInbox` and `InvalidEventIDsError` are new; a deadlock or serialization failure re-runs the batch up to 3 times; the poll observer, never idleness, records "drained" (UM-I2 `INGEST_BEHIND` reads it). Lint, arch-lint, the events-bypass script and the guard hook no longer exempt the feed from the SQS-SDK rule; `inbound_feed` may no longer import the AWS SDK.
+- **Tests:** the feed tests are rewritten for the batch handler (batch and rejects, a duplicate envelope, a failed batch retried, an invalid id dead-lettered, a future record, the poll observer); `TestInbox_BatchOnce` covers `ProcessBatchOnce` on a real Postgres (duplicates, a repeat within one call, a failed batch leaving no claim, a non-UUID id).
+- **Hand-off:** `docs/contract-findings/2026-12-02-handoff-to-ai-team-usage-feed-envelope.md` tells the AI team what the consumer now needs.
+
+### Changed (2026-12-02 — platform libraries are the only route, #9, LLD B-72 and B-76)
+
 - **Logs, metrics and traces go through platform-gincommon only.** Metric variables use gincommon's types, and the Pushgateway push reads `gincommon.MetricsGatherer()` (the registry `/metrics` serves). `cmd/jobs` initialises tracing (flushed at exit). Both Postgres pools set pgcommon's `Tracer` to `gincommon.NewSpanTracer`, so query spans share the HTTP spans' provider. A lint rule (`forbidigo`) rejects `log/slog`, the standard `log` printers, `prometheus` registration and the OpenTelemetry tracer API outside gincommon. The Pushgateway client is the one direct `client_golang` use (gincommon has no push).
+- **Database access goes through pgcommon only.** Already true in code (pools, transactions and retries, error classification, migrations, env defaults); a `forbidigo` rule now also rejects direct `pgx`/`pgxpool`/`pgconn` connect or config parse, `*pgconn.PgError` outside tests, the `stdlib` bridge and raw `Acquire`. The one `pgconn` use left is `*pgconn.ConnectError` in `markUnavailable`, which pgcommon has no helper for.
+- **Migration DSN renamed `DATABASE_MIGRATE_URL` → `MIGRATION_DATABASE_URL`** (the platform and sibling-service name; LLD change B-72). Read through `pgcommon.MigrationDSNFromEnv`, but an unset value stays an error instead of falling back to the app DSN. The Helm migrate Secret key is renamed with it. A `TODO(pgcommon)` marks the `pgconn.ConnectError` check for `pgcommon.IsConnectError()`.
+- **platform-pgcommon v2.0.2 → v2.1.0, platform-gincommon v2.7.0 → v2.8.0**, adopting what we asked for: `pgcommon.IsUnavailable` replaces our `pgconn.ConnectError` and `net.Error` checks (the `TODO(pgcommon)` is resolved); `MigrationDSNFromEnvStrict` replaces our own `MIGRATION_DATABASE_URL` reader (never the app DSN); `ConfigFromEnvWith` reads the system pool's `DATABASE_SYSTEM_URL` and its statement timeout (`PG_STATEMENT_TIMEOUT`, or `PG_JOB_STATEMENT_TIMEOUT` for jobs), so `postgres.StatementTimeout` is gone and `syspool.New` takes the timeout variable name and default. The stores use `pgcommon.Tx`, `Rows`, `TxOptions` and `ErrNoRows`: no production file imports `pgx` or `pgconn` any more, and a lint rule keeps it so. `leader.go` returns `errors.Join` of the health-check and lead errors (newer errcheck).
+- **Guard rails:** `forbidigo` rejects `slog`, the standard `log` printers, `prometheus` registration, the OpenTelemetry tracer API, direct pgx/pgconn connect and parse, `*pgconn.PgError` (tests excepted), the `stdlib` bridge, raw `Acquire`, and the pgx types (`pgcommon.Tx`, `Rows`, `TxOptions` and `ErrNoRows` are used instead). `leader.go` returns `errors.Join` of the health-check and lead errors (newer errcheck).
+
+### Added (2026-12-02 — cross-team contract findings, #9)
+
+- **AI team:** the reply to their usage-feed schema and `backend` note (`…-ai-team-usage-feed-reply.md`), their review of it (`…-usage-feed-review-reply.md`, recorded with the Gateway traffic metric `gen_ai_server_request_duration_seconds` named in `values.yaml` and the feed-silent runbook), and the envelope hand-off.
+- **Platform-events:** the request for a batch consumer, a poll observer, queue statistics and a Glue encoder (`…-platform-events-requests.md`), answered by v2.4.0.
+- **LLD rev 0.6 pending list:** B-70 to B-76 (the AWS topology, the feed, the migration DSN, platform-events, Problem Details, the label vocabulary, the platform libraries).
 
 ### Security
 
 - OpenTelemetry `v1.46.0` → `v1.47.0` (otel, sdk, trace, metric, otlptrace; GO-2026-6974, GO-2026-6975, reachable per govulncheck).
 
-### Added — P8 deploy and observability
+### Added (2026-12-01 — P8 deploy and observability, #8)
 
 - **Full Helm chart** (LLD §13):
   - **Workloads:** `api`, `ingest` and `worker` Deployments from one template, with `maxUnavailable: 0`, zone spread and §13.2 resources. Seven CronJobs (UTC, `Forbid`, `backoffLimit: 0`) and the `migrate` hook. Every pod runs as ServiceAccount `commercial-usage-metering` with the fixed name label, told apart by `component` (`api`, `ingest`, `worker`, `jobs`, `migrate`).
   - **Scaling:** api HPA 2–4 on CPU. ingest HPA 2–6 on `ingest_lag_seconds` through prometheus-adapter, or a KEDA ScaledObject (`ingest.autoscaling.mode`, B-65). PDBs `minAvailable: 1`.
   - **Istio:** native sidecars on every pod but the migrate hook, so CronJob pods exit (B-64). PeerAuthentication STRICT; the metrics port alone is PERMISSIVE for a plaintext scrape.
   - `kubeVersion` is now `>=1.30.0-0`.
-- **Secrets** (§10.5, B-66): two ExternalSecrets from OpenBao. Each process reads only its own keys (the dev-only Entitlements token only where Entitlements is called); `DATABASE_MIGRATE_URL` is in the migrate hook's own Secret.
+- **Secrets** (§10.5, B-66): two ExternalSecrets from OpenBao. Each process reads only its own keys (the dev-only Entitlements token only where Entitlements is called); `MIGRATION_DATABASE_URL` is in the migrate hook's own Secret.
 - **Policies** (§10.2, B-67):
   - The AuthorizationPolicy admits exactly the table: the gateway on `/api/v1/tenants/*` and `/api/v1/operator/*`; Entitlements on `/api/v1/internal/*`; Billing on `GET /api/v1/internal/tenants/{*}/usage`; metrics and probes. ingest and the worker take metrics and probes only.
   - One NetworkPolicy per workload with least-privilege egress. Only the api reaches an IAM service (Audit Log, USG-INV-11).
@@ -58,7 +120,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - the OpenBao paths `commercial/<env>/usage-metering` and `…-migrate`;
   - **still not built** (promised for P8 in the P3 entry): Glue registration of the `usage-events` schemas in CI and the `gateway-usage-q` subscription with raw delivery (`deploy/messaging`). Both are needed before a staging deploy; tracked as B-70.
 
-### Added — P7 reconciliation, trial-usage report, partitions, pruning
+### Added (2026-12-01 — P7 reconciliation, trial-usage report, partitions, pruning, #8)
 
 - **UM-O2** `POST /api/v1/operator/usage/reconciliation-runs` and **UM-O3** `GET …/reconciliation-runs/:run_id` (§8.11), sysPool, nil-UUID operator routes.
   - UM-O2 needs `reason`; `provider` `bedrock`, `source_kind` `cur` or `manual`, `month` ended, `source_ref` `s3://<RECON_SOURCE_BUCKET>/<key>` (B-55). `202 {run_id}`; the run executes in the api process within `RECON_RUN_TIMEOUT`.
@@ -77,7 +139,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 - **Swagger** regenerated (UM-O2, UM-O3, UM-O6).
 - **Not in P7:** the CUR columns await Finance (UM-OQ-13). CronJob manifests, alert rules and policies for the new routes come with P8. Rows in the default partition are not moved automatically (B-56).
 
-### Added — P6 tenant, internal and operator APIs; AL-5
+### Added (2026-12-01 — P6 tenant, internal and operator APIs; AL-5, #8)
 
 - **UM-T1** `GET /api/v1/tenants/:id/usage` and **UM-I1** `GET /api/v1/internal/tenants/:id/usage` (§5.4): the open period's usage, limit (V + Sc), remaining, plan quota and add-on split, status (`QUOTA_WARNING_PCT`), activation per target and ingest freshness.
   - UM-T1 needs `tenant_owner` or `tenant_admin` in `x-tenant-roles` (membership) and `x-tenant-id == :id`. UM-I1 admits the principals in `INTERNAL_READ_PRINCIPALS` (default Entitlements and Billing), from the last `X-Forwarded-Client-Cert` element.
@@ -98,7 +160,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 - **Swagger** regenerated (the six P6 routes; seven with UM-I2).
 - **Not in P6:** UM-O2, UM-O3 (reconciliation) and UM-O6 (trial-usage report) come with P7. The UM-T1 Valkey cache (§6) is not built (B-50). AuthorizationPolicy and NetworkPolicy for the new routes come in P8.
 
-### Added — P5 period close, add-on settlements, UM-I2
+### Added (2026-12-01 — P5 period close, add-on settlements, UM-I2, #8)
 
 - **`cmd/jobs --job=<name>`** (CronJobs, sysPool, `PG_JOB_STATEMENT_TIMEOUT`; `make run-job JOB=…`). Each job exits non-zero when any tenant failed.
   - **`period-close`** (§8.6):
@@ -140,7 +202,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - Beyond-window late records are counted once.
 - **Departures from the LLD:** `docs/lld/rev-0.6-pending.md` B-31 to B-45.
 
-### Added — P4 Entitlements events, limit path, ceiling read-back, API sampling, lifecycle
+### Added (2026-12-01 — P4 Entitlements events, limit path, ceiling read-back, API sampling, lifecycle, #8)
 
 - **Consumers in the api process** (`internal/adapter/inbound/consumer`; LLD §3, §7.3.2, §7.3.3):
   - Queues: `entitlement-usage-q`, `tenant-usage-q` and `membership-usage-q`, on platform-events with Glue decoding.
@@ -188,7 +250,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 - **Tooling:** `make ci` now runs `coverage-gate`, the 95 % gate `validate-test.yml` enforces. It was missing before, so P3 was committed at 89.1 %. P4 adds the missing tests (95.3 %).
 - **Departures from the LLD:** listed in `docs/lld/rev-0.6-pending.md`, B-15 to B-27 (revision proposed).
 
-### Added — P3 usage-feed ingest, quota events, outbox
+### Added (2026-12-01 — P3 usage-feed ingest, quota events, outbox, #8)
 
 - **Ingest process** (`cmd/ingest`, `make run-ingest`, LLD §8.1): consumes `gateway-usage-q` in batches of up to 10 on the sysPool, one transaction per batch, and deletes messages only after the commit.
   - Dedupes on `(month, call_id)` (UE-1). Counts tokens into `usage_counters` and evaluates §8.3 in the same transaction.
@@ -216,7 +278,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - **Metrics:** a record for a purged tenant is dropped and counted as `ingest_rejected_total{reason="purged_tenant"}`. A failed batch (left for redelivery) has no metric of its own.
 - **Not yet:** Glue registration in CI and the `gateway-usage-q` subscription with raw delivery (`deploy/messaging`) come in P8. Both are needed before a staging deploy of the api and ingest.
 
-### Added — P2 domain and Entitlements client
+### Added (2026-12-01 — P2 domain and Entitlements client, #7)
 
 - **Domain** (`internal/core/domain`, standard library only):
   - UTC calendar-month and conversion-split periods, and the `open → closing → closed` status rules (UP-2, UP-3).
@@ -245,7 +307,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - `offboarded` is not rendered.
 - **Found by the contract test:** internal routes on Entitlements `main` never bind the tenant GUC, so ENT-I3 always fails and ENT-I1 reports every tenant unknown on a Valkey miss. Reported to Entitlements (`docs/contract-findings/2026-11-30-entitlements.md`); this service is not adapted to it. **Fixed in Entitlements PR #28** (open on 1 Dec 2026). Entitlements reports our contract test passing 4 of 4 against it; we re-run it against their `main` once #28 merges. **Re-tested on `e574af6` (1 Dec 2026): 4 of 4 pass**, including with an empty Valkey.
 
-### Added — P1 schema, RLS and migrations
+### Added (2026-12-01 — P1 schema, RLS and migrations, #6)
 
 - **Schema (LLD §4):** every table of §4.2 in `000001_initial_schema`, with `usage_events` partitioned by month: the current month and the next three, plus `usage_events_default`. The platform libraries apply their own tables first (`outbox_events`, `outbox_dead_letters`, `processed_events`, `pending_audit_entries`). `000002_platform_tables` adds RLS and the grants on them.
 - **RLS:** FORCE on the nine tenant tables and `pending_audit_entries`. `usage_current_tenant()` treats an unset, malformed or nil-UUID tenant as none, so RLS fails closed (HLD §11.4).
@@ -258,7 +320,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - USG-INV-8: unique `request_id` and no zero report.
   - §4.2.7 (ENT-D13): `gateway_tokens` is never rendered; this supports USG-INV-12.
 - **Partitions:** `usage_ensure_event_partitions()` is SECURITY DEFINER with `search_path = pg_catalog, pg_temp`, executable by `usage_system` only.
-- **Migrate tooling:** `cmd/migrate` and `make migrate` run as `usage_migrate` over `DATABASE_MIGRATE_URL`. The Helm migrate Job is a `post-install,pre-upgrade` hook with no sidecar. It is `post-install` because the ServiceAccount is a normal release resource, which exists only after install; a hook ServiceAccount would be recreated on every upgrade.
+- **Migrate tooling:** `cmd/migrate` and `make migrate` run as `usage_migrate` over `MIGRATION_DATABASE_URL`. The Helm migrate Job is a `post-install,pre-upgrade` hook with no sidecar. It is `post-install` because the ServiceAccount is a normal release resource, which exists only after install; a hook ServiceAccount would be recreated on every upgrade.
 - **Pools:** the `usage_app` pool (`DATABASE_URL`, tenant bound per transaction, PgBouncer mode) backs `/readyz`. The `usage_system` pool lives in `postgres/syspool`, which arch-lint forbids to the HTTP adapter. `platform_db_*` pool metrics are exported.
 - **Departs from the approved LLD** (revision proposed, not yet made):
   - §4.4 says 000002 creates the platform tables. Here the libraries create them (`ApplySchema`, as Entitlements and IAM do), 000002 adds RLS and grants, and `outbox_dead_letters` (missing from §4.2.12) is included.
@@ -267,7 +329,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 - **Tests:** `test/postgres` runs migrations as `usage_migrate` (never as a superuser) and covers RLS isolation and fail-closed, the grant matrix, insert-only records, partitions, the period, settlement and sync constraints, triggers, down migrations, and pool health.
 - **CI:** the test job needs no service containers; the suites use testcontainers. `check-events-platform` allows `migrate.go` to use `inbox.ApplySchema` and nothing else from the inbox package.
 
-### Added — P0 scaffold
+### Added (2026-12-01 — P0 scaffold, #5)
 
 - Go module `github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service` (Go 1.26.11) on `platform-gincommon/v2`.
 - `cmd/server`: the `api` process with `/livez`, `/readyz` (LLD §11.6), `/metrics` on 9090, Swagger UI (`DOCS_ENABLED`, `DOCS_AUTH_TOKEN`) and graceful shutdown. It exits non-zero before any network call when `DATABASE_URL` is unset. A known route called with the wrong method answers `405`, not `404` (LLD §5.5).
@@ -280,3 +342,8 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
   - LLD §3.2: no `net/http`, `database/sql`, pgx or go-redis import under `internal/core`, which `go-arch-lint` alone cannot see.
 - `helm-check` renders the staging overlay too.
 - `.claude/` for this service: CLAUDE.md, the invariant guard hook (adds USG-INV-12: no write to `quota:tenant:*` / `quota:usage:*`), and the `invariant-reviewer`, `docs-consistency-reviewer` and `contract-checker` agents.
+
+### Added (2026-11-30 — LLD 0.2 to 0.5, #1 to #4)
+
+- The design: LLD 0.2 (initial design, ENT-D13 adopted), 0.3 (Finance, Product and Platform edge replies applied; Entitlements reply and EN-4 note), 0.4 (sign-off cleanup) and **0.5, approved** (checked against Entitlements). The approved LLD is not edited during the build; changes go to `docs/lld/rev-0.6-pending.md`.
+- Commercial HLD v0.73 is the authority where the LLD and the HLD disagree.
