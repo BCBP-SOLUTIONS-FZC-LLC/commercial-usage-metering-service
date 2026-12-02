@@ -1,15 +1,86 @@
 #!/usr/bin/env bash
-# Local commit gates: formatting, lint, and Swagger staleness.
+# =============================================================================
+# pre-commit: the fast local gates, so a commit that CI would reject never
+# leaves the machine. Everything here is also a `make` target and a CI gate;
+# the whole set takes about 15 seconds.
+#
+#   1. Branch      never commit on main (CONTRIBUTING: branch first)
+#   2. Secrets     refuse a staged .env or .go_private_token
+#   3. Migrations  refuse to edit or delete a migration already on origin/main
+#   4. Go gates    tidy, fmt-check, lint, arch-lint, invariant-checks,
+#                  check-metrics, Swagger drift: only when Go, module, lint,
+#                  architecture or API files are staged
+#   5. Reminder    a CHANGELOG nudge (non-blocking) when production code changed
+#
+# Escape hatches (use sparingly; CI runs the same gates):
+#   git commit --no-verify              skip every hook for this commit
+#   ALLOW_COMMIT_ON_MAIN=1 git commit   commit on main (a release or emergency)
+#
+# Installed by `make setup` / `make install-hooks` (copies into .git/hooks:
+# re-run it after this file changes). See .githooks/README.md.
+# =============================================================================
 set -euo pipefail
 
-echo "[pre-commit] running tidy..."
-make tidy
+say() { echo "[pre-commit] $*"; }
+die() { echo "[pre-commit] BLOCKED: $*" >&2; exit 1; }
 
-echo "[pre-commit] running fmt-check..."
-make fmt-check
+staged="$(git diff --cached --name-only --diff-filter=ACMR)"
+staged_all="$(git diff --cached --name-status)"
 
-echo "[pre-commit] running lint..."
-make lint
+# ── 1. Branch ────────────────────────────────────────────────────────────────
+branch="$(git symbolic-ref --short -q HEAD || true)"
+if [ "$branch" = "main" ] && [ "${ALLOW_COMMIT_ON_MAIN:-}" != "1" ]; then
+  die "you are on main. Create a branch (feat/…, fix/…, docs/…, chore/…) and open a PR; ALLOW_COMMIT_ON_MAIN=1 overrides."
+fi
 
-echo "[pre-commit] checking Swagger docs staleness..."
-bash .github/scripts/check-swagger-stale.sh
+# ── 2. Secrets ───────────────────────────────────────────────────────────────
+if echo "$staged" | grep -Eq '(^|/)(\.env|\.go_private_token)$'; then
+  die ".env or .go_private_token is staged. Both are git-ignored on purpose; edit .env-example instead (git reset HEAD <file>)."
+fi
+
+# ── 3. Migrations already on origin/main are never edited ────────────────────
+# A migration shipped to main may already have run in an environment; change
+# the schema with a NEW NNNNNN_<name>.{up,down}.sql (CONTRIBUTING, MIG-1).
+if git rev-parse -q --verify origin/main >/dev/null 2>&1; then
+  while IFS=$'\t' read -r status path _rest; do
+    case "$path" in
+      internal/adapter/outbound/postgres/migrations/*.sql)
+        case "$status" in
+          M* | D* | R*)
+            if git cat-file -e "origin/main:$path" 2>/dev/null; then
+              die "$path is already on origin/main ($status). Add a new migration instead of changing or removing it."
+            fi
+            ;;
+        esac
+        ;;
+    esac
+  done <<<"$staged_all"
+fi
+
+# ── 4. Go gates ──────────────────────────────────────────────────────────────
+# Skipped for a docs- or chart-only commit so those stay instant.
+if echo "$staged" | grep -Eq '\.go$|^go\.(mod|sum)$|^\.golangci\.yml$|^\.go-arch-lint\.yml$|^api/|^docs/swagger/|^scripts/check-metrics\.sh$'; then
+  say "tidy..."
+  make --no-print-directory tidy
+  say "fmt-check..."
+  make --no-print-directory fmt-check
+  say "lint (platform-library rules included)..."
+  make --no-print-directory lint
+  say "arch-lint (layers and vendor allow-lists)..."
+  make --no-print-directory arch-lint
+  say "invariant-checks (RLS-6, USG-INV-12, database, outbox, events)..."
+  make --no-print-directory invariant-checks
+  say "check-metrics..."
+  make --no-print-directory check-metrics
+  say "Swagger docs staleness..."
+  bash .github/scripts/check-swagger-stale.sh
+else
+  say "no Go, module, lint or API file staged: skipping the Go gates"
+fi
+
+# ── 5. CHANGELOG reminder (CI's changelog-check fails the PR without it) ─────
+if echo "$staged" | grep -Eq '^(internal|cmd|api|deploy)/' && ! echo "$staged" | grep -Fxq 'CHANGELOG.md'; then
+  say "note: production code is staged but CHANGELOG.md is not. CI's changelog-check needs an [Unreleased] entry before the PR merges."
+fi
+
+say "ok"

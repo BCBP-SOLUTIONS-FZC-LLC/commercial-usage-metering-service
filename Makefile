@@ -86,20 +86,26 @@ SCHEMA_GOV_PLATFORM ?= linux/amd64
 # SETUP
 # -----------------------------
 
+# setup: first-time environment: .env from .env-example (never overwritten) and
+# the git hooks. The hooks are COPIES, so re-run `make install-hooks` after a
+# file in .githooks/ changes. See .githooks/README.md for what each one runs.
 .PHONY: setup
 setup:
 	@test -f .env || cp .env-example .env
-	@mkdir -p .git/hooks
-	@test -f .githooks/pre-commit && cp .githooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit || true
-	@test -f .githooks/pre-push   && cp .githooks/pre-push   .git/hooks/pre-push   && chmod +x .git/hooks/pre-push   || true
+	@$(MAKE) --no-print-directory install-hooks
 	@echo "Environment ready (.env)"
 
+# install-hooks: copy every hook in .githooks/ (pre-commit, commit-msg,
+# pre-push) into .git/hooks and make them executable.
 .PHONY: install-hooks
 install-hooks:
 	@mkdir -p .git/hooks
-	@cp .githooks/pre-commit .git/hooks/pre-commit
-	@cp .githooks/pre-push   .git/hooks/pre-push
-	@chmod +x .git/hooks/pre-commit .git/hooks/pre-push
+	@for h in .githooks/*; do \
+	  [ -f "$$h" ] || continue; \
+	  cp "$$h" ".git/hooks/$$(basename $$h)"; \
+	  chmod +x ".git/hooks/$$(basename $$h)"; \
+	  echo "  installed $$(basename $$h)"; \
+	done
 	@echo "Installed git hooks"
 
 # godoc: serve package documentation locally using pkgsite.
@@ -133,8 +139,8 @@ help:
 	@echo "commercial-usage-metering: make targets"
 	@echo ""
 	@echo "Setup"
-	@echo "  make setup               - copy .env-example to .env if missing; install the git hooks"
-	@echo "  make install-hooks       - install .githooks/pre-commit + pre-push into .git/hooks"
+	@echo "  make setup               - copy .env-example to .env if missing; install the git hooks (pre-commit, commit-msg, pre-push)"
+	@echo "  make install-hooks       - copy every hook in .githooks/ into .git/hooks (re-run after a hook changes)"
 	@echo "  make tidy                - go mod tidy"
 	@echo "  make godoc               - serve package docs (pkgsite) at http://localhost:6060"
 	@echo ""

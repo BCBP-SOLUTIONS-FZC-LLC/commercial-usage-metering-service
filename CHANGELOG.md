@@ -17,6 +17,13 @@ This service has never been deployed to any environment: there is no released ve
 - **platform-gincommon gaps (reported, not worked around).** Error responses never carry `tenantId` (gincommon takes it only from its verified `RequestContext`, and this service reads `x-tenant-id` itself); the `swag` spec is Swagger 2.0 and cannot take gincommon's OpenAPI 3 `problem.OpenAPIComponents()`, so error responses are not yet in the spec; there is no Pushgateway helper, so `metrics/push.go` keeps the one direct `client_golang` use.
 - **Not run:** `scripts/init-floci.sh` was changed for the `gateway-events` topic and the filter but not run against floci.
 
+### Changed (2026-12-02 — git hooks: guards, a commit-msg hook and a README)
+
+- **`pre-commit`** now refuses a commit on `main` (`ALLOW_COMMIT_ON_MAIN=1` overrides), a staged `.env` or `.go_private_token`, and a change to a migration already on `origin/main`; it runs `arch-lint`, `invariant-checks` and `check-metrics` besides `tidy`, `fmt-check`, `lint` and the Swagger drift check; it skips the Go gates for a docs-only commit; and it reminds you of the CHANGELOG when production code is staged without it. About 15 seconds with Go changes.
+- **New `commit-msg`** hook: blocks an empty subject, warns past 72 characters or without a blank line before the body.
+- **`pre-push`** refuses a direct push to `main` (`ALLOW_PUSH_MAIN=1`), keeps the Trivy scan (`SKIP_TRIVY=1`) and gains an opt-in `PREPUSH_FULL=1` that runs `make ci` first. The protected-branch guard is not skipped by `SKIP_TRIVY`.
+- **`make setup` / `make install-hooks`** install every hook in `.githooks/`, so the new hook is picked up; `.githooks/README.md` documents each hook, its switches and how to change one. The hook logic was exercised in a scratch repository with a stub `make`.
+
 ### Changed (2026-12-02 — the Makefile is documented and complete; Glue schema targets)
 
 - **Header and per-target comments.** The Makefile opens with its purpose and the variables you may override (`JOB`, `TEST_POSTGRES_PARALLEL`, `COVERAGE_THRESHOLD`, `GO_PRIVATE_TOKEN`, `SCHEMA_GOV_IMAGE`, `GLUE_REGISTRY`, …), and every target says what it does, what it needs and which gate it belongs to.
