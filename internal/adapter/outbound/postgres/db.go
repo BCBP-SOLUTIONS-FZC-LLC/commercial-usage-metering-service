@@ -43,8 +43,18 @@ const NilTenant = "00000000-0000-0000-0000-000000000000"
 // is present. The HTTP adapter supplies it (from x-tenant-id or the path id).
 type TenantProvider func(ctx context.Context) (tenantID string, ok bool)
 
-// StatementTimeout reads key as a Go duration, falling back to def.
+// StatementTimeout returns the statement timeout for a pool. PG_STATEMENT_TIMEOUT
+// is parsed by pgcommon.ConfigFromEnv (the platform's own reader, which also
+// reports a malformed value as a warning); a service-specific key, such as
+// PG_JOB_STATEMENT_TIMEOUT, which pgcommon does not know, is read as a Go
+// duration. An unset, malformed or non-positive value gives def.
 func StatementTimeout(key string, def time.Duration) time.Duration {
+	if key == EnvStatementTimeout {
+		if cfg, _ := pgcommon.ConfigFromEnv(); cfg.StatementTimeout > 0 {
+			return cfg.StatementTimeout
+		}
+		return def
+	}
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
