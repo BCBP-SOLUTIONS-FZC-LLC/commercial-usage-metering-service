@@ -8,6 +8,7 @@ The service is built in phases P0 to P8 from the approved LLD (`docs/lld/commerc
 
 ### Changed
 
+- **Database access goes through pgcommon only.** Already true in code (pools, transactions and retries, error classification, migrations, env defaults); a `forbidigo` rule now also rejects direct `pgx`/`pgxpool`/`pgconn` connect or config parse, `*pgconn.PgError` outside tests, the `stdlib` bridge and raw `Acquire`. The one `pgconn` use left is `*pgconn.ConnectError` in `markUnavailable`, which pgcommon has no helper for.
 - **Logs, metrics and traces go through platform-gincommon only.** Metric variables use gincommon's types, and the Pushgateway push reads `gincommon.MetricsGatherer()` (the registry `/metrics` serves). `cmd/jobs` initialises tracing (flushed at exit). Both Postgres pools set pgcommon's `Tracer` to `gincommon.NewSpanTracer`, so query spans share the HTTP spans' provider. A lint rule (`forbidigo`) rejects `log/slog`, the standard `log` printers, `prometheus` registration and the OpenTelemetry tracer API outside gincommon. The Pushgateway client is the one direct `client_golang` use (gincommon has no push).
 
 ### Security

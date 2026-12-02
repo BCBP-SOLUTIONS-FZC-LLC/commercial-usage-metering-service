@@ -23,6 +23,10 @@ linters:
     rules:
       - path: '_test\.go'
         linters:
+          - forbidigo
+        text: 'pgconn\.PgError'  # tests build fake Postgres errors
+      - path: '_test\.go'
+        linters:
           - revive
           - unparam
           - noctx
@@ -61,6 +65,18 @@ linters:
           msg: "construct connections only via pgcommon.NewPool — never a bare pgx.Connect"
         - pattern: 'sql\.Open$'
           msg: "this service uses pgx/pgcommon, not database/sql"
+        # Connections, configuration and operations go through pgcommon only:
+        # pools from pgcommon.NewPool, settings from pgcommon.ConfigFromEnv,
+        # transactions from Pool.WithTx / RunInTx*, migrations from
+        # pgcommon/pkg/migrate, error classification from pgcommon.Is*.
+        - pattern: '(pgxpool|pgx|pgconn)\.(ParseConfig|ConnectConfig|Connect)$'
+          msg: "no direct pgx/pgconn connect or config parse; use pgcommon.NewPool and pgcommon.Config"
+        - pattern: 'pgconn\.PgError$'
+          msg: "classify errors with pgcommon.Is* / pgcommon.SQLState, not *pgconn.PgError"
+        - pattern: 'stdlib\.(OpenDB|OpenDBFromPool|RegisterConnConfig)$'
+          msg: "no database/sql bridge; use pgcommon"
+        - pattern: '\.Acquire$'
+          msg: "no raw pool Acquire; use Pool.WithConn or Pool.WithTx"
         # Logs, metrics and traces go through platform-gincommon only: its
         # logger (pkg/logger), its metric constructors (gincommon.New*Vec,
         # registered on gincommon.MetricsRegisterer) and its tracer
