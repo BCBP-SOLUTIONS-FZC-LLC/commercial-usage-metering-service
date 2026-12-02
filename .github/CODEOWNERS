@@ -24,3 +24,38 @@ cmd/server/swagger_info.go @BCBP-SOLUTIONS-FZC-LLC/commercial-team
 
 # Helm chart — deployment configuration changes require infra awareness.
 deploy/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+
+# ── Invariant-bearing code (LLD §3.4) ─────────────────────────────────────────
+# The only package that opens the BYPASSRLS pool (usage_system), and the pool/config wiring.
+internal/adapter/outbound/postgres/syspool/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+# Read-only Valkey readers: any write here breaks USG-INV-12 (Entitlements and the Rate Limit Service author these keys).
+internal/adapter/outbound/valkey/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+# ENT-I1 / ENT-I3 client: the deterministic request_id and retry rules (USG-INV-8).
+internal/adapter/outbound/entitlementsclient/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+# Period close, add-on accounting and settlement logic: money-relevant (VERSIONING.md "Money-relevant behaviour").
+internal/core/service/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+
+# ── Inbound contracts owned with other teams ─────────────────────────────────
+# The usage feed handler and its pinned fixture: the AI team's contract.
+internal/adapter/inbound/feed/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+# HTTP error types and the RFC 9457 catalog: client-facing, stable codes.
+internal/adapter/inbound/http/problems.go @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+docs/errors.md @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+
+# ── The design and the rules that keep the build honest ──────────────────────
+docs/lld/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+docs/contract-findings/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+.claude/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+.golangci.yml @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+.go-arch-lint.yml @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+
+# ── CI and release automation ────────────────────────────────────────────────
+# The release workflow deploys to production: scripts and workflows need explicit sign-off.
+.github/scripts/ @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+.github/workflows/release.yml @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+Dockerfile @BCBP-SOLUTIONS-FZC-LLC/commercial-team @BCBP-SOLUTIONS-FZC-LLC/platform-team
+.dockerignore @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+
+# ── Versioning and release notes ─────────────────────────────────────────────
+VERSIONING.md @BCBP-SOLUTIONS-FZC-LLC/commercial-team
+CHANGELOG.md @BCBP-SOLUTIONS-FZC-LLC/commercial-team

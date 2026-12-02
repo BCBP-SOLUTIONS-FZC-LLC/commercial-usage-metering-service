@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/blob/main/.github/SECURITY.md
+    about: Do not open a public issue. Follow the reporting steps in SECURITY.md.
+  - name: Runbooks (alerts and operations)
+    url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/tree/main/docs/runbooks
+    about: One runbook per alert: feed silent, period overdue, limit drift, settlement failed, reconciliation delta, partitions.

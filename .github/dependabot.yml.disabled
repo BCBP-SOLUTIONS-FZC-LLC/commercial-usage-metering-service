@@ -1,0 +1,56 @@
+version: 2
+
+# Grants Dependabot access to the private github.com/BCBP-SOLUTIONS-FZC-LLC/*
+# Go modules (platform-gincommon, platform-pgcommon, platform-events,
+# platform-audit). Without it Dependabot cannot resolve the module graph for ANY
+# gomod update (even unrelated public deps) and fails with
+# git_dependencies_not_reachable.
+#
+# Requires a Dependabot secret named GO_PRIVATE_TOKEN: a PAT (classic or
+# fine-grained) with read access to the BCBP-SOLUTIONS-FZC-LLC private repos.
+# Set it under Settings → Secrets and variables → Dependabot (NOT Actions: these
+# are separate secret stores even when they hold the same value).
+registries:
+  github-bcbp:
+    type: git
+    url: https://github.com
+    username: x-access-token
+    password: ${{ secrets.GO_PRIVATE_TOKEN }}
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    registries:
+      - github-bcbp
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies, go]
+    # The platform libraries are bumped deliberately, one at a time, with the
+    # contract implications read (see VERSIONING.md "Compatibility matrix");
+    # let Dependabot propose them, but review each as a contract change.
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    labels: [dependencies, docker]
+    # The Dockerfile pins every FROM by digest (make pin-base-images writes
+    # .docker-digests); a digest bump must update both together.
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies, github-actions]
+
+# ─────────────────────────────────────────────────────────────────────────
+# DISABLED — named dependabot.yml.disabled so GitHub does not read it: no
+# scheduled checks, no PRs. Dependency and security bumps are done by hand
+# (the OpenTelemetry and Go toolchain bumps in CHANGELOG "Security"). To
+# enable, restore the original name:
+#   git mv .github/dependabot.yml.disabled .github/dependabot.yml
+# and set the Dependabot secret above. Nothing else needs to change.
+# ─────────────────────────────────────────────────────────────────────────
