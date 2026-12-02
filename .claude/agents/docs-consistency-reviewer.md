@@ -30,6 +30,7 @@ it first. If none is given, say so and stop.
 ## What to flag
 
 - A route, env var, event, queue, metric, alert, table, job or label named in one place but not the other, or named differently.
+- An error code in `internal/adapter/inbound/http/problems.go` missing from `docs/errors.md` or LLD §5.5, or the reverse; a metric label in the code that differs from the alerts, runbooks or `metric-registry.md`.
 - Defaults that differ between code, `.env-example`, Helm values and LLD §12.
 - Invariant ids (USG-INV-*), decision ids (UM-D*) or open-item ids (UM-OQ-*) cited for the wrong thing.
 - Docs describing something as built that is not, or as pending that is built.

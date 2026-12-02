@@ -5,14 +5,19 @@ Usage & Metering service for the Commercial domain. It counts each tenant's mete
 - **Design:** [`docs/lld/commercial-lld-usage-metering-service.md`](docs/lld/commercial-lld-usage-metering-service.md) (rev 0.5, approved), on Commercial HLD v0.73.
 - **Build plan:** [`docs/usage-metering-implementation-prompt.md`](docs/usage-metering-implementation-prompt.md), phases P0 to P8.
 - **Status:** P0–P8 built (scaffold, schema, domain and Entitlements client, ingest, limit path and lifecycle, period close, settlements and UM-I2, tenant/internal/operator APIs and AL-5, reconciliation, trial-usage report, partitions and pruning, the full Helm chart with policies, alerts and runbooks). Not deployed yet: see the go-live gates (LLD §13.4). See [CHANGELOG.md](CHANGELOG.md).
+- **Architecture:** [`ARCHITECTURE.md`](ARCHITECTURE.md). **Errors:** [`docs/errors.md`](docs/errors.md) (RFC 9457 problems, one catalog). **LLD changes found while building:** [`docs/lld/rev-0.6-pending.md`](docs/lld/rev-0.6-pending.md).
 - **Operations:** [`docs/runbooks/`](docs/runbooks/README.md) (one per alert), [`docs/observability/metric-registry.md`](docs/observability/metric-registry.md), [`deploy/iam/`](deploy/iam/README.md) (the IRSA policy).
+
+## Platform libraries
+
+The service owns no plumbing. **platform-gincommon** carries logs, metrics (Tier 3 `commercial_usage_metering_*`), traces and RFC 9457 error bodies; **platform-pgcommon** the database (pools, config, transactions, migrations); **platform-events** events, the outbox, inbox dedup, the usage-feed batch consumer, queue statistics and Glue framing; **platform-audit** the audit outbox. Lint and CI keep it that way ([ARCHITECTURE.md](ARCHITECTURE.md)).
 
 ## Quick start
 
 ```bash
 make setup       # .env from .env-example; git hooks
 make docker-up   # Postgres + PgBouncer + Valkey + floci
-make migrate     # apply the schema (usage_migrate)
+make migrate     # apply the schema (MIGRATION_DATABASE_URL, usage_migrate)
 make run         # api on :8080, metrics on :9090 (needs docker-up)
 make run-job JOB=period-close   # a CronJob
 make ci          # what CI runs
@@ -25,7 +30,7 @@ Private modules (`platform-*`) need `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC
 | Path | Purpose |
 |---|---|
 | `GET /livez` | Process liveness |
-| `GET /readyz` | Readiness: the `usage_app` pool reaches Postgres |
+| `GET /readyz` | Readiness: the pool reaches Postgres (ingest also probes `gateway-usage-q`); a failing check is a `503` problem naming it |
 | `GET /metrics` (port 9090) | Prometheus |
 | `GET /swagger/index.html` | API docs (dev; token-guarded elsewhere) |
 | `GET /asyncapi` | Event contract |

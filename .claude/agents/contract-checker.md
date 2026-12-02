@@ -26,7 +26,7 @@ Siblings under `/Users/vijayaragavan/XPertPMS/`. The design for this side is
 | `TenantEntitlementsChanged` on `entitlement-usage-q` | LLD §7.3.2 | Entitlements `api/asyncapi.yaml`, `internal/adapter/outbound/eventbus/schemas/` |
 | ENT-D13 Valkey keys | LLD §8.4.1, §18.2.1, §18.3 | Entitlements `internal/adapter/outbound/valkey/cache.go` (`unlimited` sentinel, key names) |
 | Lifecycle events `tenant-usage-q`, `membership-usage-q` | LLD §7.3 | `IAM/iam-realm-provisioner` and `IAM/iam-org-membership` AsyncAPI and schemas |
-| Usage feed `gateway-usage-q` | LLD §7.3.1, `api/asyncapi.yaml` (pinned copy) | AI team repos under `LLM/` once published; until then UNVERIFIED (UM-OQ-12) |
+| Usage feed `gateway-usage-q` (an envelope with a UUID `id`, B-73) | LLD §7.3.1, `api/asyncapi.yaml` (pinned copy), `docs/contract-findings/2026-12-02-handoff-to-ai-team-usage-feed-envelope.md` | AI team repos under `LLM/` once published; until then UNVERIFIED (UM-OQ-12) |
 | Configuration APIs (ingress, Gateway) | LLD §18.2, `internal/adapter/outbound/ratelimitconfig/` | Platform edge agreed the ingress contract (30 Nov 2026 reply); Gateway allow-list UNVERIFIED (UM-OQ-11) |
 | Produced `usage-events` | `api/asyncapi.yaml`, `eventbus/schemas/` | `Commercial/commercial-billing-service` (`UsagePeriodClosed`), Notification, `IAM/iam-audit-log` consumers |
 | AL-5 | LLD §10.6, audit wiring | `IAM/iam-audit-log`: taxonomy (`commercial.cross_tenant_job.ran`, `commercial.usage.corrected`), admitted principals |

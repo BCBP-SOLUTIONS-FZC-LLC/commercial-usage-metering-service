@@ -12,10 +12,12 @@ info:
     Payloads are open (`additionalProperties: true`).
 
     Consumes the AI team's usage feed on `gateway-usage-q` (LLD §7.3.1). The
-    feed's topic, schema and batching are still to be agreed (UM-OQ-12); the
-    record below is this service's pinned copy, and the decoder accepts a
-    single record, `{"records": [...]}`, an array, or a platform-events
-    envelope around them, plain or Glue-framed.
+    feed's schema is still to be agreed (UM-OQ-12); the record below is this
+    service's pinned copy. The message body is a platform-events envelope
+    (`type` ModelCallCompleted, a UUID `id`, the record as `data`), plain or
+    Glue-framed; `data` may be one record, `{"records": [...]}` or an array.
+    Bare records and arrays outside an envelope are dead-lettered (LLD
+    rev 0.6 B-73).
 
     Consumes Entitlements' `TenantEntitlementsChanged` on `entitlement-usage-q`
     (LLD §7.3.2) and IAM's lifecycle events on `tenant-usage-q` and

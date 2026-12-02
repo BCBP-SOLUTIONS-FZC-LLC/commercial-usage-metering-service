@@ -5,7 +5,7 @@ Database `usage`. Design: LLD §4. Migrations: `internal/adapter/outbound/postgr
 ## Order of application (departs from LLD §4.4; LLD revision proposed)
 
 1. `outbox.ApplySchema` → `outbox_events`, `outbox_dead_letters` (table `outbox_migrations`)
-2. `inbox.ApplySchema` → `processed_events` (table `inbox_migrations`)
+2. `inbox.ApplySchema` → `processed_events` (table `inbox_migrations`); one ledger per consumer name: the envelope queues and, since B-73, `gateway-usage-q` (claimed with `inbox.Store.ProcessBatch`, one statement per receive)
 3. `auditoutbox.ApplySchema` → `pending_audit_entries` (its own migrations table)
 4. Domain migrations (table `pgcommon_migrations`):
    - `000001_initial_schema`: enums, all §4.2 tables, RLS, grants, the `usage_events` partitions for the current month and the next three plus `usage_events_default`
