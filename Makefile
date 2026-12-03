@@ -172,7 +172,7 @@ help:
 	@echo "  make cover / cover-func  - coverage as an HTML report / per-function summary"
 	@echo ""
 	@echo "Run locally (load .env; need 'make docker-up' and 'make migrate')"
-	@echo "  make docker-up           - Postgres :5437, PgBouncer :5436, Valkey :6385, floci :4571"
+	@echo "  make docker-up           - Postgres :5437, PgBouncer :5436, Valkey :6385, floci :4571, floci-ui :4506"
 	@echo "  make docker-down         - stop the local containers"
 	@echo "  make migrate             - apply the schema as usage_migrate (MIGRATION_DATABASE_URL)"
 	@echo "  make run                 - the api on :8080 (HTTP_PORT), metrics on :9090"

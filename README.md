@@ -252,7 +252,7 @@ Each close job writes one AL-5 entry per run and pushes its metrics to the Pushg
 git clone git@github.com:BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service.git
 cd commercial-usage-metering-service
 make setup        # .env from .env-example; install git hooks
-make docker-up    # Postgres :5437, PgBouncer :5436, Valkey :6385, floci :4571 (SNS/SQS/Glue)
+make docker-up    # Postgres :5437, PgBouncer :5436, Valkey :6385, floci :4571 (SNS/SQS/Glue), floci-ui :4506 (console)
 make migrate      # apply the schema as usage_migrate (MIGRATION_DATABASE_URL)
 make run          # api on :8080, metrics on :9090 (needs docker-up: the consumer queues)
 ```
@@ -540,6 +540,7 @@ Invariant scripts (`make invariant-checks`): RLS GUC binding, Valkey read-only, 
 | `pgbouncer` | 5436 | Transaction pooling in front of Postgres (the app pool) |
 | `valkey` (8) | 6385 | Not used by any process (the UM-T1 cache is not built); kept for parity |
 | `floci` | 4571 | SNS, SQS and Glue; `scripts/init-floci.sh` creates the topology |
+| `floci-ui` | 4506 | Web console for floci: queues, topics and message counts |
 | `app` | 8083 / 9093 | The image itself; `docker compose up app` builds it (needs `GO_PRIVATE_TOKEN`) |
 
 ### Building the service image
