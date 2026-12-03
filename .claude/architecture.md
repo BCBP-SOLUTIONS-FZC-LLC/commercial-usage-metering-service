@@ -68,7 +68,7 @@ commercial-usage-metering-service/
 │   │       ├── ratelimitconfig/client.go      # ingress and Gateway configuration APIs (ErrNotConfigured while the Gateway URL is unset)
 │   │       ├── valkey/               # ceiling_reader.go, apicount_reader.go, mget.go: read-only, MGET only (USG-INV-12)
 │   │       ├── s3source/source.go    # the reconciliation CSV, read-only
-│   │       ├── eventbus/             # publisher.go (outbox enqueue), codec.go (ValidatingCodec + embedded schemas/), glue_codec.go (events.GlueCodec adapter)
+│   │       ├── eventbus/             # publisher.go (outbox enqueue), codec.go (ValidatingCodec + embedded schemas/), glue_codec.go (events.GlueCodec adapter), testdata/tenant_quota_restored_glue_envelope.json (the Glue-framed sample pinned for R&G; `TestQuotaRestoredGlueEnvelope_Sample`)
 │   │       └── metrics/              # registry.go (26 commercial_usage_metering_* metrics via gincommon), push.go (Pushgateway)
 │   └── envx/envx.go                  # environment readers for the composition roots (standard library only)
 ├── api/                              # asyncapi.yaml (events; pinned copy of the feed record), embed.go

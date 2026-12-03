@@ -454,12 +454,12 @@ build:
 # -----------------------------
 
 # docker-up: local infrastructure. Host ports are offset from the sibling
-# stacks (PgBouncer 5436, Postgres 5437, Valkey 6385, floci 4571). floci
+# stacks (PgBouncer 5436, Postgres 5437, Valkey 6385, floci 4571, floci-ui 4506). floci
 # creates the SNS/SQS topology and the Glue schemas (scripts/init-floci.sh).
 .PHONY: docker-up
 docker-up:
-	@echo "Starting local PostgreSQL + PgBouncer + Valkey + Floci (SNS/SQS/Glue)..."
-	docker compose up -d postgres pgbouncer valkey floci
+	@echo "Starting local PostgreSQL + PgBouncer + Valkey + Floci (SNS/SQS/Glue) + floci-ui..."
+	docker compose up -d postgres pgbouncer valkey floci floci-ui
 
 # docker-down: stop and remove the local containers (data is not kept).
 .PHONY: docker-down

@@ -268,7 +268,7 @@ sequenceDiagram
     AL->>DB: drain pending_audit_entries → Audit Log (AL-5)
 ```
 
-**Produced events** (`usage-events`): `TenantQuotaWarning`, `TenantQuotaExceeded`, `TenantQuotaRestored`, `UsagePeriodClosed` (revisioned; the Billing and Audit Log consumers read it). `TenantQuotaRestored` also reaches Retrieval & Generation on `usage-rag-q` (Glue-decoded; it resumes runs suspended on `quota_exhausted`). `outbox.Enqueue*` is called only from `eventbus/publisher.go` (a guard script enforces it). Published rows are pruned after 8 days by the `outbox-prune` CronJob. `outbox_dead_letters` is deliberately never pruned.
+**Produced events** (`usage-events`): `TenantQuotaWarning`, `TenantQuotaExceeded`, `TenantQuotaRestored`, `UsagePeriodClosed` (revisioned; the Billing and Audit Log consumers read it). `TenantQuotaRestored` also reaches Retrieval & Generation on `usage-rag-q` (Glue-decoded; it resumes quota-suspended runs). `outbox.Enqueue*` is called only from `eventbus/publisher.go` (a guard script enforces it). Published rows are pruned after 8 days by the `outbox-prune` CronJob. `outbox_dead_letters` is deliberately never pruned.
 
 **Consumed events:**
 
