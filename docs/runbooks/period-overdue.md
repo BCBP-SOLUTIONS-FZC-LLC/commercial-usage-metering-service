@@ -12,6 +12,7 @@ A usage period has not closed `PERIOD_OVERDUE_AFTER` (65 min) after its end. The
    SELECT tenant_id, period_start, period_end, status, close_run_id
    FROM usage_periods WHERE status <> 'closed' AND period_end < now() ORDER BY period_end;
    ```
+   **Held on purpose?** In staging and prod `cronjobs.holdPeriodClose: true` suspends `period-close`, `period-close-catchup` and `late-usage-reclose` until Audit Log confirms the `usage-audit-q` filter (D-33), so this alert is expected after a month ends. Once Audit Log confirms, set it `false` and run the catch-up by hand (step 4). The hold is chart-only: do not run those jobs by hand, and do not apply a UM-O4 correction to a closed period, while it is on.
 2. **Ingest lag high** (`UsageMeteringIngestLag` also firing): wait or scale `ingest` ([feed-silent-or-ingest-lag](feed-silent-or-ingest-lag.md)). The close waits for the feed to drain for at most `PERIOD_CLOSE_MAX_WAIT` (30 min), then closes with `ingest_complete=false`; late records re-close the period later (§9.4).
 3. **Entitlements unreachable:** settlements stay `pending` and are retried by the catch-up with the same `request_id`. Periods still close (§9.5). If settlements stay pending, see [addon-settlement-failed](addon-settlement-failed.md).
 4. **Database errors:** resolve them, then run the catch-up by hand. It resumes from `closing`:

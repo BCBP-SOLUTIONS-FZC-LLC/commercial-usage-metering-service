@@ -124,7 +124,7 @@ func (a AuditSetup) NewRunner(sysPool *pgcommon.Pool, log Log) (*auditoutbox.Run
 // Probe is the AL-5 go-live check (LLD §10.6, §13.4): it asks Audit Log,
 // without writing anything, whether this caller is admitted. A refusal does not
 // stop the process: entries wait in pending_audit_entries until the admission
-// is deployed (nothing is lost), but the result is logged (error level) so the
+// is deployed (nothing is lost), but the result is logged (warning level) so the
 // gap is seen at start instead of as a growing backlog. Each probe counts once
 // in Audit Log's rejected direct writes, so it runs at start and on demand,
 // never on a schedule. Without AUDIT_LOG_BASE_URL delivery is off and the
