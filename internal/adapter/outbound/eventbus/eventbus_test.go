@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
+	"os"
 	"testing"
 	"time"
 
@@ -106,4 +107,41 @@ func TestIDs(t *testing.T) {
 	id, err := uuid.Parse(IDs{}.NewEventID())
 	require.NoError(t, err)
 	assert.Equal(t, uuid.Version(7), id.Version())
+}
+
+// The sample TenantQuotaRestored envelope handed to the AI team's
+// Retrieval & Generation (usage-rag-q must decode it with a Glue codec): the
+// envelope as it sits on the queue after raw delivery, with `data` a base64
+// string of the Glue-framed JSON. The schema version id is the fake
+// registry's, so it is illustrative; a real one comes from the registry.
+// Regenerate with UPDATE_GOLDEN=1.
+func TestQuotaRestoredGlueEnvelope_Sample(t *testing.T) {
+	c, err := NewGlueCodec(context.Background(), &fakeGlue{status: gluetypes.SchemaVersionStatusAvailable}, "usage-events")
+	require.NoError(t, err)
+	tenant := "aaaaaaaa-0000-4000-8000-000000000001"
+	payload := json.RawMessage(`{"tenant_id":"` + tenant + `","resource":"llm_tokens","limit":2000,"period_start":"2026-11-01T00:00:00Z","cause":"limit_raised","entitlement_version":44,"detail":null}`)
+	framed, schemaID, err := c.Encode(context.Background(), domain.EventTypeQuotaRestored, payload)
+	require.NoError(t, err)
+	env := events.Envelope[[]byte]{
+		ID: "01a2374f-24ab-7cbd-abc7-ab0582883cfb", Type: domain.EventTypeQuotaRestored, Source: "commercial-usage-metering",
+		SchemaVersion: "1", TenantID: tenant, Subject: tenant, SchemaID: schemaID,
+		Timestamp: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC), Payload: framed,
+	}
+	got, err := json.MarshalIndent(env, "", " ")
+	require.NoError(t, err)
+	got = append(got, '\n')
+	const path = "testdata/tenant_quota_restored_glue_envelope.json"
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		require.NoError(t, os.WriteFile(path, got, 0o644))
+	}
+	want, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(got))
+
+	// A consumer with the decode codec recovers the payload exactly.
+	var back events.Envelope[json.RawMessage]
+	require.NoError(t, json.Unmarshal(want, &back))
+	raw, err := events.GlueDecodeCodec{}.Decode(context.Background(), back.SchemaID, framed)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(payload), string(raw))
 }
