@@ -152,9 +152,18 @@ func ParseCUR(r io.Reader, cols CURColumns, month time.Time) (map[ModelDay]int64
 			}
 			tokens += v
 		}
-		out[ModelDay{Model: model, Day: day}] += tokens
+		k := ModelDay{Model: model, Day: day}
+		if _, seen := out[k]; !seen && len(out) >= MaxCURModelDays {
+			return nil, fmt.Errorf("%w: more than %d distinct (model, day) pairs", ErrInvalidSource, MaxCURModelDays)
+		}
+		out[k] += tokens
 	}
 }
+
+// MaxCURModelDays bounds the distinct (model, day) pairs one export may hold:
+// a month of a few hundred models is a few thousand; the cap stops a garbled
+// file from growing the map to the 64 MiB read limit.
+const MaxCURModelDays = 100_000
 
 func parseDay(s string) (time.Time, error) {
 	if len(s) >= 10 {

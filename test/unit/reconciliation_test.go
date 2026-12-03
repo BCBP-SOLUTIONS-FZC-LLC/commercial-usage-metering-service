@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -302,4 +303,17 @@ func TestMapModel(t *testing.T) {
 	assert.Empty(t, domain.MapModel(m, "x.middle-y"), "a wildcard not at the end never matches")
 	assert.Empty(t, domain.MapModel(m, "amazon.nova-lite-v1:0"), "an empty backend is unmapped")
 	assert.Empty(t, domain.MapModel(m, "cohere.command-r"))
+}
+
+func TestParseCUR_CapsDistinctModelDays(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("usage_date,model_id,input_tokens,output_tokens\n")
+	for i := 0; i <= domain.MaxCURModelDays; i++ {
+		b.WriteString("2026-10-01,m")
+		b.WriteString(strconv.Itoa(i))
+		b.WriteString(",1,1\n")
+	}
+	_, err := domain.ParseCUR(strings.NewReader(b.String()), domain.DefaultCURColumns, oct)
+	require.ErrorIs(t, err, domain.ErrInvalidSource)
+	assert.Contains(t, err.Error(), "distinct")
 }

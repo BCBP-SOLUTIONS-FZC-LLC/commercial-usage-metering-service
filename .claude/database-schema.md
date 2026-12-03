@@ -14,6 +14,7 @@ Database `usage`. Design: LLD §4. Migrations: `internal/adapter/outbound/postgr
    - `000004_close_inputs` (P5): `tenant_metering.entitlements_read_at`, and `ingest_progress`, global: `usage_app` S, `usage_system` S I U (B-31, B-32)
    - `000005_retention_and_reconciliation`: `usage_drop_event_partitions`, `reconciliation_runs.last_error`, `period_totals.late_tokens` and `trial_profile` (B-56, B-57, B-62, B-63)
    - `000006_render_applies_retention`: `GRANT DELETE ON render_applies TO usage_system` (the prune job)
+   - `000007_hot_row_tuning`: `fillfactor` 70/80 and early autovacuum on `usage_counters`, `usage_periods`, `tenant_metering` (HOT updates on the ingest path; storage parameters only, B-81)
 
 A migration on `origin/main` is never edited (the guard hook blocks it). Add `NNNNNN_<name>.{up,down}.sql`.
 

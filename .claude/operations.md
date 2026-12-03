@@ -74,6 +74,8 @@ Tier 1 `platform_*` come from the libraries (HTTP, `platform_db_*`, messages, ou
 | `UsageMeteringCronJobFailed`, `…CronJobStale` | a CronJob run failed; no success within its expected interval (does not fire for a job that never succeeded) | SEV-3 | `jobs-and-workers.md` |
 | `UsageMeteringReplicasUnavailable`, `UsageMeteringWorkerNoLeader` | a workload below its available replicas; no pod reports `worker_leader = 1` | SEV-2 | `jobs-and-workers.md` |
 | `UsageMeteringOutboxBacklog` | outbox pending > 1,000 for 10 min | SEV-3 | `docs/runbooks/README.md` ("Short ones") |
+| `UsageMeteringOutboxStale` | oldest pending outbox event > 300 s for 5 min (one stuck event never reaches the backlog threshold) | SEV-3 | `docs/runbooks/README.md` |
+| `UsageMeteringFeedRejects` | any feed reject reason other than `content` and `purged_tenant` in 15 min (lost usage until redriven) | SEV-3 | `docs/runbooks/feed-silent-or-ingest-lag.md` |
 | `CommercialPurchaseNotActive` (composed with Billing) | purchase confirmed → limit acknowledged > 60 s | SEV-2 | `purchase-not-active.md` |
 
 ### 11.4 Tracing and logs

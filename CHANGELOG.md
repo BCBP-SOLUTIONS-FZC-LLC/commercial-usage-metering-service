@@ -56,6 +56,10 @@ This service has never been deployed to any environment: there is no released ve
 - **NUL bytes in feed text fields are rejected** (`invalid`) instead of failing the Postgres insert and dead-lettering sibling records.
 - **UM-I2's idempotency key is tenant-scoped** (`UM-I2:<tenant>:<key>`), like the other routes.
 - **The worker's `APICOUNT_VALKEY_URL` error no longer echoes the value** (it could hold a password).
+- **Alerts:** `UsageMeteringOutboxStale` (oldest pending outbox event > 5 min) and `UsageMeteringFeedRejects` (a feed reject other than `content` or `purged_tenant`, which is lost usage until redriven).
+- **The migrate session sets `lock_timeout=10s`** (DSN `options=--lock_timeout=10s`; an operator's own `options` is kept), so a future `ALTER TABLE` cannot queue behind a long ingest or close transaction and stall the old pods. A DSN in key=value form is unchanged.
+- **Migration `000007_hot_row_tuning`:** `fillfactor` 70 (`usage_counters`) and 80 (`usage_periods`, `tenant_metering`) with early autovacuum, so the ingest path's repeated updates can be HOT. Storage parameters only; existing pages are not rewritten.
+- **UM-O2 is bounded:** at most two reconciliations execute at once per process, and a CUR export with more than 100,000 distinct (model, day) pairs is refused (`invalid reconciliation source`).
 - **Probes** carry `timeoutSeconds: 3` (the Kubernetes default of 1 s made every replica unready together when Postgres or SQS slowed).
 
 Reported, not changed here (design or contract decisions): see `docs/lld/rev-0.6-pending.md` B-81.
