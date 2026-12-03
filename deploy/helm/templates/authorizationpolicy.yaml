@@ -74,14 +74,14 @@ spec:
 # Prometheus in the mesh: its namespace.
 - from:
     - source:
-        namespaces: [{{ .Values.networkPolicy.monitoringNamespace | quote }}]
+        namespaces: [{{ .Values.networkPolicy.scrapeNamespace | quote }}]
   to:
     - operation:
         methods: [GET]
         ports: ["9090"]
 {{- else }}
 # Prometheus outside the mesh (plaintext, PERMISSIVE port): no peer identity;
-# the NetworkPolicy limits the port to the monitoring namespace.
+# the NetworkPolicy limits the port to the observability namespace.
 - to:
     - operation:
         methods: [GET]

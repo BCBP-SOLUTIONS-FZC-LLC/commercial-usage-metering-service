@@ -10,6 +10,8 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/problem"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/domain"
 )
 
 // decodeProblem checks the RFC 9457 envelope every error response carries
@@ -94,4 +96,21 @@ func TestProblem_TenantMismatchIs403(t *testing.T) {
 	w := do(t, h, http.MethodPost, path, withKey(opHdr(addonID), "k5"), `{}`)
 	require.Equal(t, http.StatusForbidden, w.Code)
 	assert.Equal(t, "TENANT_MISMATCH", decodeProblem(t, w).ErrorCode)
+}
+
+// A reason too long for the AL-5 metadata is a 400 naming the field, never a
+// committed change with a dropped audit entry (Audit Log caps metadata at 8 KiB).
+func TestProblem_ReasonTooLong(t *testing.T) {
+	h, _, ops, _ := newOperatorRouter(t)
+	path := "/api/v1/operator/tenants/" + umTenant + "/usage/corrections"
+	for i, reason := range []string{strings.Repeat("é", domain.ReasonMaxRunes+1), "bad\\u0000nul"} {
+		body := `{"reason":"` + reason + `","month":"2026-10","resource":"llm_tokens","delta":5}`
+		w := do(t, h, http.MethodPost, path, withKey(opHdr(umTenant), "k"+string(rune('a'+i))), body)
+		require.Equal(t, http.StatusBadRequest, w.Code, reason[:4])
+		pr := decodeProblem(t, w)
+		assert.Equal(t, "VALIDATION_FAILED", pr.ErrorCode)
+		require.NotEmpty(t, pr.ValidationErrors)
+		assert.Equal(t, "reason", pr.ValidationErrors[0].Field)
+	}
+	assert.Zero(t, ops.calls)
 }

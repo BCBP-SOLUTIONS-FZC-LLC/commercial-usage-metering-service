@@ -73,7 +73,8 @@ commercial-usage-metering-service/
 │   └── envx/envx.go                  # environment readers for the composition roots (standard library only)
 ├── api/                              # asyncapi.yaml (events; pinned copy of the feed record), embed.go
 ├── docs/                             # lld/ (approved LLD, rev-0.6-pending.md), swagger/, errors.md, observability/, runbooks/, contract-findings/
-├── deploy/helm/                      # api, ingest, worker, 7 CronJobs, migrate hook, policies, alerts; values-{dev,staging,prod}.yaml
+├── deploy/helm/                      # api, ingest, worker, 7 CronJobs (`cronjobs.holdPeriodClose` suspends the three that publish UsagePeriodClosed), migrate hook, policies, alerts; values-{dev,staging,prod}.yaml
+├── deploy/observability/             # prometheus-adapter rule for the ingest-lag external metric (namespace observability)
 ├── test/                             # unit, postgres (testcontainers), integration, e2e, helm
 ├── scripts/                          # init-db.sql, init-floci.sh, glue-schemas.sh, check-metrics.sh, merge_coverage.py, patch-swagger-extensions.py
 └── .claude/ .github/ .githooks/      # agent rules and hooks; CI and templates; local git hooks

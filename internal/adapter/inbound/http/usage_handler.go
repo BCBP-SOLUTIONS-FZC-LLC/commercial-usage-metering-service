@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -425,8 +426,7 @@ func correctionHandler(cfg OperatorConfig) gin.HandlerFunc {
 		if !bindBody(c, body, &req) {
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" {
-			abort(c, probReasonRequired, "reason is required")
+		if !reasonOK(c, req.Reason) {
 			return
 		}
 		month, err := service.ParseMonth(req.Month, cfg.Now())
@@ -514,8 +514,7 @@ func limitSyncHandler(cfg OperatorConfig) gin.HandlerFunc {
 		if !bindBody(c, body, &req) {
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" {
-			abort(c, probReasonRequired, "reason is required")
+		if !reasonOK(c, req.Reason) {
 			return
 		}
 		idempotent(c, cfg.Idempotency, "UM-O5", tenant, body, func(ctx context.Context, _ string) (int, any, bool) {
@@ -569,4 +568,19 @@ func syncDriftHandler(cfg OperatorConfig) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, driftBody{Items: rows})
 	}
+}
+
+// reasonOK checks an operator's reason: required (REASON_REQUIRED), and short
+// enough to fit the AL-5 audit metadata (400 with the field named). On false
+// the problem is already written.
+func reasonOK(c *gin.Context, reason string) bool {
+	if strings.TrimSpace(reason) == "" {
+		abort(c, probReasonRequired, "reason is required")
+		return false
+	}
+	if domain.ReasonTooLong(reason) {
+		invalid(c, field("reason", fmt.Sprintf("must be at most %d characters and contain no NUL", domain.ReasonMaxRunes)))
+		return false
+	}
+	return true
 }

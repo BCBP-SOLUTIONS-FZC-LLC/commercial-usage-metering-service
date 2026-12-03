@@ -12,7 +12,7 @@ Security, observability, configuration, deployment, testing and integration poin
 
 ### 10.2 Network isolation
 
-Ingress: the Envoy gateway (tenant and operator routes), Entitlements' API and reconciler pods (`/api/v1/internal/*`), Billing (UM-I1), monitoring (`/metrics`). Egress: Postgres (via PgBouncer), Entitlements, the rate-limit Valkey (read-only user), SNS/SQS/Glue, S3 (reconciliation bucket), Audit Log (AL-5), the configuration APIs. **No egress to IAM** (USG-INV-11). Detail and rationale: LLD §10.2.
+Ingress: the Envoy gateway (tenant and operator routes), Entitlements' API and reconciler pods (`/api/v1/internal/*`), Billing (UM-I1), observability (`/metrics`). Egress: Postgres (via PgBouncer), Entitlements, the rate-limit Valkey (read-only user), SNS/SQS/Glue, S3 (reconciliation bucket), Audit Log (AL-5), the configuration APIs. **No egress to IAM** (USG-INV-11). Detail and rationale: LLD §10.2.
 
 ### 10.3 Input validation
 
@@ -92,7 +92,7 @@ Names, defaults and the full list: `.env-example`, the README table, LLD §12. G
 
 One image, five commands. `deploy/helm`: `api`, `ingest`, `worker` Deployments, 7 CronJobs (`period-close` `0 0 1 * *`, `period-close-catchup` `5 * * * *`, `late-usage-reclose` `20 3 * * *`, `partition-maintenance` `0 1 * * *`, `trial-usage-report` `0 5 * * *`, `outbox-prune` `0 2 * * *`, `processed-events-prune` `30 2 * * *`), the `migrate` hook (`post-install,pre-upgrade`), ExternalSecrets, NetworkPolicies, Istio policies, HTTPRoutes, ServiceMonitor, PrometheusRule. Every pod runs as ServiceAccount `commercial-usage-metering` with `app.kubernetes.io/name: commercial-usage-metering` plus a component label (`api`, `ingest`, `worker`, `jobs`, `migrate`). Staging and prod renders need the pipeline's IRSA role and Postgres CIDRs. Migrations are additive and two-release backward-compatible. Releases: `VERSIONING.md` (a stable tag deploys to production by digest; pre-release tags are built and published, not deployed).
 
-**Before the first deployment to an environment:** Entitlements confirms `FEATURE_CONVERSION_RESET=true` is deployed there; Audit Log confirms the `usage-audit-q` filter before period closes are enabled; the AWS topology and Glue schemas exist (`make schema-verify`; B-70); the AI team says the feed is live (then `INGEST_REQUIRE_PAYER=true`); the Entitlements contract test passes against it.
+**Before the first deployment to an environment:** Entitlements confirms `FEATURE_CONVERSION_RESET=true` is deployed there; Audit Log confirms the `usage-audit-q` filter before period closes are enabled (staging and prod render `cronjobs.holdPeriodClose: true`; set it `false` then); the AWS topology and Glue schemas exist (`make schema-verify`; B-70); the AI team says the feed is live (then `INGEST_REQUIRE_PAYER=true`); the Entitlements contract test passes against it.
 
 ## 14. Testing
 

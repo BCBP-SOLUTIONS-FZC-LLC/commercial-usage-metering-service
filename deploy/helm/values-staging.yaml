@@ -12,3 +12,8 @@ externalSecret:
   migrateSecretPath: commercial/staging/usage-metering-migrate
 gateway:
   hostnames: [api.staging.bcbpsolutions.com]
+
+# Audit Log D-33: no UsagePeriodClosed until Audit Log confirms the
+# usage-audit-q filter in this environment. Set false to enable period closes.
+cronjobs:
+  holdPeriodClose: true

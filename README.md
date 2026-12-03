@@ -58,7 +58,7 @@ The boundaries are enforced structurally, not by convention: a token ceiling is 
 
 ### Operator routes (7) — `platform_operator` only
 
-Every mutation needs a non-empty `reason` (`400 REASON_REQUIRED`) and, where marked, an `Idempotency-Key` (replayed for 24 h). Each is attributed to `x-user-id` and audited (AL-5).
+Every mutation needs a non-empty `reason` (`400 REASON_REQUIRED`; over 1000 characters or with a NUL is `400 VALIDATION_FAILED`, so the AL-5 entry fits Audit Log's 8 KiB metadata cap) and, where marked, an `Idempotency-Key` (replayed for 24 h). Each is attributed to `x-user-id` and audited (AL-5).
 
 | # | Method & path | Purpose |
 |---|---|---|
@@ -78,7 +78,7 @@ Every mutation needs a non-empty `reason` (`400 REASON_REQUIRED`) and, where mar
 |---|---|
 | `GET /livez` | Process liveness |
 | `GET /readyz` | Readiness: the pool reaches Postgres (ingest also probes `gateway-usage-q`); a failing check is a `503` problem that names the check, never its error |
-| `GET /metrics` (port 9090) | Prometheus, a dedicated listener |
+| `GET /metrics` (port 9090) | Prometheus (admitted from the `observability` namespace), a dedicated listener |
 | `GET /swagger/index.html` | API docs (on in dev; `DOCS_AUTH_TOKEN` guards it elsewhere; a missing token is a `401` problem) |
 | `GET /asyncapi` | The event contract (`api/asyncapi.yaml`) |
 
@@ -202,7 +202,7 @@ Billing consumes `UsagePeriodClosed` (revisioned: a late record or a correction 
 
 ### 4. Audit Log — `usage-audit-q`
 
-The AL-5 entries (`commercial.cross_tenant_job.ran`, `commercial.usage.corrected`) go through platform-audit's outbox; the api's drainer delivers them. **Do not enable period closes in a shared environment** until Audit Log confirms the `usage-audit-q` filter for `UsagePeriodClosed` is set there.
+The AL-5 entries (`commercial.cross_tenant_job.ran`, `commercial.usage.corrected`) go through platform-audit's outbox; the api's drainer delivers them, and the api logs platform-audit's admission probe once at start (a refusal is never fatal; entries wait). **Do not enable period closes in a shared environment** until Audit Log confirms the `usage-audit-q` filter for `UsagePeriodClosed` is set there.
 
 ### 5. Platform edge — gateway, ingress and Valkey
 
@@ -507,7 +507,7 @@ Backward-compatible two-release changes only. `cmd/migrate` runs once per releas
 ### Before the first deployment to an environment
 
 1. Entitlements confirms `FEATURE_CONVERSION_RESET=true` is deployed there (both sides must match; `false` is only ever set jointly, as a rollback).
-2. Audit Log confirms the `usage-audit-q` filter is set before period closes are enabled.
+2. Audit Log confirms the `usage-audit-q` filter is set before period closes are enabled: staging and prod render with `cronjobs.holdPeriodClose: true` (the three jobs that publish `UsagePeriodClosed` are suspended); set it `false` once confirmed. `UsageMeteringPeriodOverdue` fires while a month stays unclosed.
 3. Re-run the Entitlements contract test against that environment's Entitlements.
 4. The AWS topology exists: the topic, the four queues with DLQs, subscriptions with raw delivery and the `EventType` filters, and the Glue registry (LLD rev 0.6 B-70).
 5. The AI team confirms the feed is live (then `INGEST_REQUIRE_PAYER=true`); `GATEWAY_CONFIG_BASE_URL` stays unset until UM-OQ-11 is agreed.
@@ -583,7 +583,7 @@ ENTITLEMENTS_BASE_URL                        (worker, jobs, api for UM-I2 and UM
 | API gateway (Envoy) | UM-T1, UM-O1 to UM-O7 | Injects the identity headers; operator routes on the `platform` JWT provider |
 | Entitlements (API and reconciler pods) | UM-I1, UM-I2 | mTLS principal; the reconciler pod needs a native sidecar under STRICT mTLS |
 | Billing | UM-I1 | `GET` only; no caller yet |
-| Monitoring | `/metrics` | Port 9090 |
+| Observability | `/metrics` | Port 9090 |
 
 ### 3. Async event dependencies
 

@@ -173,6 +173,14 @@ func main() {
 		log.Error("platform-audit", map[string]interface{}{"error": err.Error()})
 		os.Exit(1)
 	}
+	// AL-5 go-live gate: log whether Audit Log admits this service (never fatal).
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if res, err := auditSetup.Probe(ctx, log); err != nil {
+			log.Warn("AL-5 admission probe", map[string]interface{}{"result": string(res), "error": err.Error()})
+		}
+	}()
 	auditRunner, err := auditSetup.NewRunner(sysPool, log)
 	if err != nil {
 		log.Error("audit runner", map[string]interface{}{"error": err.Error()})

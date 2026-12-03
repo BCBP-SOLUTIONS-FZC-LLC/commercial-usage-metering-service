@@ -151,6 +151,12 @@ cronjobs:
     requests: { cpu: 200m, memory: 256Mi }
     limits: { cpu: "1", memory: 512Mi }
   env: {}
+  # Audit Log D-33 hold: true suspends period-close, period-close-catchup and
+  # late-usage-reclose (the jobs that publish UsagePeriodClosed). Staging and
+  # prod set it true; flip it only after Audit Log confirms the usage-audit-q
+  # filter is set in that environment. While held, UsageMeteringPeriodOverdue
+  # fires once a month has ended: that is the reminder, not a fault.
+  holdPeriodClose: false
   jobs:
     period-close:           { schedule: "0 0 1 * *",  activeDeadlineSeconds: 3300 }
     period-close-catchup:   { schedule: "5 * * * *",  activeDeadlineSeconds: 3000 }
@@ -174,7 +180,7 @@ migrate:
 networkPolicy:
   enabled: true
   gatewayNamespace: envoy-gateway-system   # D-H2, see istio.gatewayPrincipal
-  monitoringNamespace: monitoring
+  scrapeNamespace: observability   # the namespace Prometheus scrapes /metrics from
   observabilityNamespace: observability    # OTel collector (4317), Pushgateway (9091)
   istioNamespace: istio-system             # istiod (15012)
   entitlementsNamespace: commercial
@@ -239,7 +245,7 @@ gateway:
 metrics:
   # plaintext: Prometheus outside the mesh; the metrics port alone is
   # PERMISSIVE (it serves /metrics only, and the NetworkPolicy admits only
-  # the monitoring namespace). mesh: Prometheus has a sidecar; STRICT on
+  # the observability namespace). mesh: Prometheus has a sidecar; STRICT on
   # every port and its namespace is matched by the AuthorizationPolicy.
   scrapeMode: plaintext
 

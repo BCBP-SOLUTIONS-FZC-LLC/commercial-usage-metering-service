@@ -64,8 +64,7 @@ func reconStartHandler(cfg OperatorConfig) gin.HandlerFunc {
 		if !bindBody(c, body, &req) {
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" {
-			abort(c, probReasonRequired, "reason is required")
+		if !reasonOK(c, req.Reason) {
 			return
 		}
 		idempotent(c, cfg.Idempotency, "UM-O2", "", body, func(ctx context.Context, _ string) (int, any, bool) {

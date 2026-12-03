@@ -33,6 +33,26 @@ func envOf(c map[string]any) (map[string]string, map[string][]string) {
 	return plain, secret
 }
 
+// Audit Log D-33: staging and prod suspend the three jobs that publish
+// UsagePeriodClosed until the usage-audit-q filter is confirmed; dev runs them.
+func TestCronJobs_PeriodCloseHold(t *testing.T) {
+	held := map[string]bool{"period-close": true, "period-close-catchup": true, "late-usage-reclose": true}
+	for _, ov := range []string{"values-staging.yaml", "values-prod.yaml", "values-dev.yaml"} {
+		for _, cj := range ofKind(render(t, ov), "CronJob") {
+			name := strings.TrimPrefix(dig(cj, "metadata")["name"].(string), serviceName+"-")
+			want := held[name] && ov != "values-dev.yaml"
+			if got, _ := dig(cj, "spec")["suspend"].(bool); got != want {
+				t.Errorf("%s %s: suspend %v, want %v", ov, name, got, want)
+			}
+		}
+	}
+	// Released: the hold off runs everything.
+	out, err := helmTemplate("values-prod.yaml", true, "--set", "cronjobs.holdPeriodClose=false")
+	if err != nil || strings.Contains(string(out), "suspend: true") {
+		t.Errorf("holdPeriodClose=false must not suspend: %v", err)
+	}
+}
+
 // LLD §13.1: the seven CronJobs, their schedules, UTC, never overlapping.
 func TestCronJobs(t *testing.T) {
 	want := map[string]string{
