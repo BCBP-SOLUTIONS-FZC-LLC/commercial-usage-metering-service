@@ -22,7 +22,7 @@ The Glue-framed sample we pinned (`internal/adapter/outbound/eventbus/testdata/t
 
 ## Open items
 
-- **Raw delivery.** Our consumer needs raw SNS delivery on `gateway-usage-q`; a wrapped body is dead-lettered. R&G's `scripts/usage-feed-e2e.sh` subscribed with `RawMessageDelivery=false` (corrected to `true` in their repo, not yet rerun against floci). Provisioning is B-70.
+- **Raw delivery.** Our consumer needs raw SNS delivery on `gateway-usage-q`; a wrapped body is dead-lettered. R&G's `scripts/usage-feed-e2e.sh` subscribed with `RawMessageDelivery=false` (corrected to `true` in R&G PR #33, not yet rerun against floci). Provisioning is B-70.
 - **`usage-rag-q` subscription** (`EventType = TenantQuotaRestored`, raw) is Platform's; the R&G LLD still calls the queue "proposed".
 - **Worker Pool.** Without a workflow client R&G raises `WORKFLOW_ENGINE_UNAVAILABLE`, the message retries and parks in the DLQ (LLD §18.6).
 - **Feed gating.** The feed stays off until the Worker Pool re-pin (`engine-v1.3.2` or later) lands; until then long-form calls carry no `x-payer` and R&G's forwarder drops them. `INGEST_REQUIRE_PAYER` stays off. Production Gateway routes must set `preserveXRequestID` for `call_id` to be the request id.
@@ -32,4 +32,4 @@ The Glue-framed sample we pinned (`internal/adapter/outbound/eventbus/testdata/t
 ## Fixed with this check
 
 - Our CHANGELOG and the 2026-12-03 follow-up now say PR #32 is merged.
-- In R&G (uncommitted at the time of writing): the e2e script uses raw delivery; the LLD names the topic `usage-events`, not `usage.events`.
+- In R&G, [PR #33](https://github.com/BCBP-SOLUTIONS-FZC-LLC/llm-retrieval-generation/pull/33) (open): the e2e script uses raw delivery; the LLD names the topic `usage-events`, not `usage.events`. The e2e script has not been rerun against floci.
