@@ -254,7 +254,7 @@ Each close job writes one AL-5 entry per run and pushes its metrics to the Pushg
 git clone git@github.com:BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service.git
 cd commercial-usage-metering-service
 make setup        # .env from .env-example; install git hooks
-make docker-up    # Postgres :5437, PgBouncer :5436, Valkey :6385, floci :4571 (SNS/SQS/Glue), floci-ui :4506 (console)
+make docker-up    # PostgreSQL 19 :5437, PgBouncer :5436, Valkey :6385, floci :4571 (SNS/SQS/Glue), floci-ui :4506 (console)
 make migrate      # apply the schema as usage_migrate (MIGRATION_DATABASE_URL)
 make run          # api on :8080, metrics on :9090 (needs docker-up: the consumer queues)
 ```

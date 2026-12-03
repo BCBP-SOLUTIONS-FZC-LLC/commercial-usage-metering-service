@@ -46,7 +46,7 @@ services:
     # the host instead: curl -s localhost:8083/livez
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: devpassword
@@ -54,7 +54,9 @@ services:
     ports:
       - "5437:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Postgres 18+ keeps PGDATA under /var/lib/postgresql/<major>/docker: mount the parent.
+      # A volume made by an older major (17 or below) cannot be reused: `docker compose down -v` first (this drops the local data).
+      - postgres_data:/var/lib/postgresql
       - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d usage"]

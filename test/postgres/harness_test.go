@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	pgImage   = "postgres:16-alpine"
+	pgImage   = "postgres:19-alpine"
 	dbName    = "usage"
 	superPass = "superpass-testonly"
 	rolePass  = "devpassword" // scripts/init-db.sql

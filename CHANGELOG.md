@@ -6,6 +6,11 @@ This service has never been deployed to any environment: there is no released ve
 
 ## [Unreleased]
 
+### Changed (2026-12-03 — PostgreSQL 19)
+
+- **Local stack and tests run PostgreSQL 19** (`postgres:19-alpine`; the compose file had 17 and the testcontainers harness 16). The schema, RLS, grants, partitions and all migrations apply unchanged and `test/postgres` passes on 19.0. Postgres 18+ images keep `PGDATA` under `/var/lib/postgresql/<major>/docker`, so the compose volume is now mounted at `/var/lib/postgresql`; a local volume made by an older major cannot be reused (`docker compose down -v` once, which drops local data).
+- **Not changed:** the managed database's engine version is Platform's (RDS); confirm 19 is offered and planned there, and rehearse the upgrade (`pg_upgrade` or a blue/green switchover) in staging before go-live. `usage_drop_event_partitions`, the one function that detaches and drops partitions, is covered by the suite but has not run against a production-sized table on 19.
+
 ### Known go-live dependencies (open)
 
 - **Entitlements: `FEATURE_CONVERSION_RESET` (blocks rollout).** Both services default it to `true` (P-6; Entitlements PR #29). Do not deploy to an environment until Entitlements confirms `true` is deployed there. `false` is only ever set jointly, as a rollback; with the flags different, a conversion splits our period while the Gateway counter is not reset, and the `window_reset` restore resumes runs the Gateway still refuses (LLD §8.8).
