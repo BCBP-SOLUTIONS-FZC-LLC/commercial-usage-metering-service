@@ -244,7 +244,7 @@ Each close job writes one AL-5 entry per run and pushes its metrics to the Pushg
 ### Prerequisites
 
 - Go 1.26.11+ (matches `go.mod`)
-- Docker (Postgres + PgBouncer + Valkey + floci; testcontainers for the Postgres tests)
+- Docker (Postgres + PgBouncer + Valkey + floci + floci-ui; testcontainers for the Postgres tests)
 - `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC/*` and an SSH key registered with the org (the `platform-*` modules are private)
 - `jq` (the Claude Code guard hook needs it); `golangci-lint` is a Go tool (`go tool golangci-lint`), no separate install
 
