@@ -8,7 +8,7 @@ Each row names its source: the CHANGELOG entry, or a reply in `docs/contract-fin
 
 | # | LLD section | Change | Source |
 |---|---|---|---|
-| R-1 | §18.6 | Replace "Audit Log on `usage-audit-q` (all four types already filtered, HLD §9.1.1)" with "Audit Log on `usage-audit-q`, filtered to the three quota types (`EventType IN [TenantQuotaWarning, TenantQuotaExceeded, TenantQuotaRestored]`, Audit Log D-33)" | Audit Log reply, 1 Dec 2026 (`2026-12-01-audit-log-reply.md`) |
+| R-1 | §18.6 (line 1875) | Replace "Audit Log on `usage-audit-q` (all four types already filtered, HLD §9.1.1)" with "Audit Log on `usage-audit-q`, filtered to the three quota types (`EventType IN [TenantQuotaWarning, TenantQuotaExceeded, TenantQuotaRestored]`, Audit Log D-33)" | Audit Log reply, 1 Dec 2026 (`2026-12-01-audit-log-reply.md`) |
 | R-2 | §13.4 | Add to the `UsagePeriodClosed` gate: "Audit Log has set the `usage-audit-q` filter (D-33) in that environment and confirmed it" | Same |
 | R-6 | §7.1, §7.4 | The `entitlement-usage-q` SNS filter must match the wire type: `{"EventType":["tenant_entitlements_changed"]}`. A filter on `TenantEntitlementsChanged` (the LLD's name) would drop every message, leaving only the 15-minute resync | P4 contract check; Entitlements `domain/event.go:15`; confirmed by Entitlements' reply of 1 Dec 2026 (their AsyncAPI 1.7.0 gives the same filter) |
 | R-7 | — (HLD) | The HLD may keep `TenantEntitlementsChanged` as the event's name, but should state that the wire type (envelope `type`, SNS `EventType`, Glue schema) is `tenant_entitlements_changed`. For the Commercial TL | Entitlements' reply, 1 Dec 2026 |

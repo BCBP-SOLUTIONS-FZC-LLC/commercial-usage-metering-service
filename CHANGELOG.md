@@ -36,6 +36,12 @@ This service has never been deployed to any environment: there is no released ve
 - **`make help` is grouped and complete** (Setup, Quality gates, Tests, Run locally, Build/image/chart, Contracts and docs, Housekeeping). It was missing `test-e2e`, `test-helm`, `helm-access-check`, `coverage-gate` and `docker-build`, said `helm-check` renders three value combinations (it renders the base and the dev, staging and prod overlays) and still described the schema registration targets as coming in phase P3.
 - **`make schema-register` and `make schema-verify`** (`scripts/glue-schemas.sh`): register the four produced events' schemas in the Glue registry (create or add a version, floci or real AWS), and check that each resolves to an `AVAILABLE` version, which is what the api's codec requires at start. Run `schema-verify` against an environment before deploying to it (LLD rev 0.6 B-70). The script's flow is tested with a stub `aws` CLI only; it has not run against floci or AWS (no `aws` CLI here, and port 4571 was in use).
 
+### Fixed (2026-12-03 — Audit Log contract re-check, LLD B-79)
+
+- The reconciliation failure text drops NUL characters before it is stored and put in the AL-5 entry (platform-audit would otherwise drop the entry).
+- The `holdPeriodClose` comment and the `period-overdue` runbook say the hold is chart-only (a UM-O4 correction on a closed period, or a job run by hand, still publishes `UsagePeriodClosed`).
+- The `Probe` comment says warning level, as the code does.
+
 ### Fixed (2026-12-03 — Audit Log contract check, LLD B-79)
 
 - UM-O2, UM-O4 and UM-O5 reject a `reason` over 1000 characters or holding a NUL with `400 VALIDATION_FAILED` (field `reason`). It goes into the AL-5 entry's metadata, which Audit Log caps at 8 KiB; platform-audit drops an invalid entry client-side, so the correction would have committed with no `security_3y` record.

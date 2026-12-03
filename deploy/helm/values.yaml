@@ -155,7 +155,11 @@ cronjobs:
   # late-usage-reclose (the jobs that publish UsagePeriodClosed). Staging and
   # prod set it true; flip it only after Audit Log confirms the usage-audit-q
   # filter is set in that environment. While held, UsageMeteringPeriodOverdue
-  # fires once a month has ended: that is the reminder, not a fault.
+  # fires once a month has ended: that is the reminder, not a fault. The hold
+  # is chart-only: a UM-O4 correction on an already-closed period still
+  # publishes UsagePeriodClosed from the api, and a job run by hand
+  # (make run-job, a Job from a CronJob) ignores it. Do neither before Audit Log
+  # confirms the filter.
   holdPeriodClose: false
   jobs:
     period-close:           { schedule: "0 0 1 * *",  activeDeadlineSeconds: 3300 }

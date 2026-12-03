@@ -30,3 +30,11 @@ func TestFailureReason_Cut(t *testing.T) {
 	assert.Len(t, []rune(failureReason(errors.New(strings.Repeat("é", 900)))), 500)
 	assert.Equal(t, "export is missing column model_id", failureReason(errors.New("export is missing column model_id")))
 }
+
+// A NUL in an error text would make platform-audit drop the AL-5 entry.
+func TestFailureReason_DropsNUL(t *testing.T) {
+	got := failureReason(errors.New("parse\x00 error at row 3"))
+	if strings.ContainsRune(got, 0) || got != "parse error at row 3" {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -169,7 +169,9 @@ var redactions = []*regexp.Regexp{
 
 // failureReason is err's text for the run's last_error: redacted and cut.
 func failureReason(err error) string {
-	reason := err.Error()
+	// A NUL would make platform-audit drop the AL-5 entry (its rule 9) and
+	// Postgres refuse the text.
+	reason := strings.ReplaceAll(err.Error(), "\x00", "")
 	for _, re := range redactions {
 		reason = re.ReplaceAllString(reason, "[redacted]")
 	}
