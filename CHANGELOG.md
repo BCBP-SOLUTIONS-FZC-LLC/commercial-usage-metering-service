@@ -9,6 +9,8 @@ This service has never been deployed to any environment: there is no released ve
 ### Changed (2026-12-03 — PostgreSQL 19)
 
 - **Local stack and tests run PostgreSQL 19** (`postgres:19-alpine`; the compose file had 17 and the testcontainers harness 16). The schema, RLS, grants, partitions and all migrations apply unchanged and `test/postgres` passes on 19.0. Postgres 18+ images keep `PGDATA` under `/var/lib/postgresql/<major>/docker`, so the compose volume is now mounted at `/var/lib/postgresql`; a local volume made by an older major cannot be reused (`docker compose down -v` once, which drops local data).
+- **Every local image is pinned to its latest release:** `postgres:19-alpine`, `edoburu/pgbouncer:v1.26.1-p0` (was `latest`), `valkey/valkey:9.2-alpine` (was 8), `floci/floci:2.6.0-compat` (was 2.1.0-compat), and the new `floci/floci-ui:0.9.0` (console on `localhost:4506`; `make docker-up` starts it). The stack was booted on these and the seven migrations applied on Postgres 19.
+- **`scripts/init-floci.sh`: the SNS subscription attributes are JSON.** floci 2.6's AWS CLI rejects the shorthand with an inline JSON `FilterPolicy` (`ParamValidation`, exit 252), so floci shut itself down at start. Verified: `gateway-usage-q` is subscribed with `RawMessageDelivery=true` and the `EventType = ModelCallCompleted` filter.
 - **Not changed:** the managed database's engine version is Platform's (RDS); confirm 19 is offered and planned there, and rehearse the upgrade (`pg_upgrade` or a blue/green switchover) in staging before go-live. `usage_drop_event_partitions`, the one function that detaches and drops partitions, is covered by the suite but has not run against a production-sized table on 19.
 
 ### Known go-live dependencies (open)
@@ -27,7 +29,7 @@ This service has never been deployed to any environment: there is no released ve
 ### Added (2026-12-03 — Retrieval & Generation compatibility check, LLD B-80)
 
 - `docs/contract-findings/2026-12-03-retrieval-generation-compat-check.md`: this service against `llm-retrieval-generation` `99db4f5`. Compatible on the feed record, dedupe, the `TenantQuotaRestored` envelope, Glue and payload, and the Valkey keys; no HTTP calls either way. Open: provisioning (raw delivery, the `usage-rag-q` subscription).
-- `docker-compose.yml`: `floci-ui` (`floci/floci-ui:0.5.0`, console on `localhost:4506`) beside floci; `make help`, README and CONTRIBUTING list the port.
+- `docker-compose.yml`: `floci-ui` (`floci/floci-ui`, console on `localhost:4506`; now 0.9.0) beside floci; `make help`, README and CONTRIBUTING list the port.
 - Docs aligned: README (§6 consumers), ARCHITECTURE, `.claude/` (status, counterparts, events), LLD rev-0.6-pending B-80.
 
 ### Added (2026-12-03 — Retrieval & Generation follow-up)

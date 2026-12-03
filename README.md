@@ -538,11 +538,11 @@ Invariant scripts (`make invariant-checks`): RLS GUC binding, Valkey read-only, 
 
 | Service | Host port | Purpose |
 |---|---|---|
-| `postgres` (17) | 5437 | The `usage` database; `scripts/init-db.sql` creates the roles |
-| `pgbouncer` | 5436 | Transaction pooling in front of Postgres (the app pool) |
-| `valkey` (8) | 6385 | Not used by any process (the UM-T1 cache is not built); kept for parity |
-| `floci` | 4571 | SNS, SQS and Glue; `scripts/init-floci.sh` creates the topology |
-| `floci-ui` | 4506 | Web console for floci: queues, topics and message counts |
+| `postgres` (19) | 5437 | The `usage` database; `scripts/init-db.sql` creates the roles |
+| `pgbouncer` (1.26) | 5436 | Transaction pooling in front of Postgres (the app pool) |
+| `valkey` (9.2) | 6385 | Not used by any process (the UM-T1 cache is not built); kept for parity |
+| `floci` (2.6) | 4571 | SNS, SQS and Glue; `scripts/init-floci.sh` creates the topology |
+| `floci-ui` (0.9) | 4506 | Web console for floci: queues, topics and message counts |
 | `app` | 8083 / 9093 | The image itself; `docker compose up app` builds it (needs `GO_PRIVATE_TOKEN`) |
 
 ### Building the service image

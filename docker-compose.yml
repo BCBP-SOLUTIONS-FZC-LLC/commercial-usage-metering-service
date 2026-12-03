@@ -66,7 +66,7 @@ services:
 
   # Transaction pooling, as in AWS (pgcommon applies timeouts with SET LOCAL).
   pgbouncer:
-    image: edoburu/pgbouncer:latest
+    image: edoburu/pgbouncer:v1.26.1-p0
     ports:
       - "5436:5432"
     environment:
@@ -92,7 +92,7 @@ services:
 
   # The service's own cache (LLD §6).
   valkey:
-    image: valkey/valkey:8-alpine
+    image: valkey/valkey:9.2-alpine
     ports:
       - "6385:6379"
     healthcheck:
@@ -102,7 +102,7 @@ services:
       retries: 10
 
   floci:
-    image: floci/floci:2.1.0-compat
+    image: floci/floci:2.6.0-compat
     ports:
       - "4571:4566"
     environment:
@@ -123,7 +123,7 @@ services:
 
   # Web console for floci: browse SNS / SQS / Glue at http://localhost:4506 (message counts live).
   floci-ui:
-    image: floci/floci-ui:0.5.0
+    image: floci/floci-ui:0.9.0
     ports:
       - "4506:4500"   # 4500-4505 are other stacks' floci-ui
     environment:
