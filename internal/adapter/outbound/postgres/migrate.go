@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-audit/pkg/auditoutbox"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/inbox"
@@ -31,6 +32,7 @@ func MigrateSchema(ctx context.Context, dsn string, log Log) error {
 		return ErrNoDSN
 	}
 	logger := NewLoggerAdapter(log)
+	dsn = withMigrationLockTimeout(dsn)
 	steps := []struct {
 		name string
 		run  func() error
@@ -63,4 +65,31 @@ func explainMigrationError(stage string, err error) error {
 	default:
 		return fmt.Errorf("%s: %w", stage, err)
 	}
+}
+
+// migrationLockTimeout bounds how long a migration waits for a lock. The hook
+// runs while the old pods serve: an ALTER TABLE that queues for ACCESS EXCLUSIVE
+// behind a long ingest or close transaction would stall every query behind it.
+// A timed-out migration fails the hook (the release stops, the old pods keep
+// serving) and is retried. No statement_timeout: index builds are long.
+const migrationLockTimeout = "10s"
+
+// withMigrationLockTimeout adds lock_timeout to a URL-form DSN through the
+// `options` runtime parameter (--lock_timeout=…). A DSN that already sets `options`, or is not
+// a URL (key=value form), is returned unchanged.
+func withMigrationLockTimeout(dsn string) string {
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return dsn
+	}
+	q := u.Query()
+	opts := q.Get("options")
+	if opts != "" { // the operator set options: do not merge, a space would not survive the runner
+		return dsn
+	}
+	// "--name=value" has no space: the migration runner re-encodes the DSN, and a
+	// space in `options` comes out as "+", which the server reads literally.
+	q.Set("options", "--lock_timeout="+migrationLockTimeout)
+	u.RawQuery = q.Encode()
+	return u.String()
 }

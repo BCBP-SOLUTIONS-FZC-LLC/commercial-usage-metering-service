@@ -108,6 +108,14 @@ spec:
           annotations:
             summary: Usage feed records carried content fields
             description: Records with prompt or answer fields were rejected to the DLQ and never stored. Security and the AI team investigate the forwarder. Runbook docs/runbooks/feed-silent-or-ingest-lag.md.
+        # The feed's DLQ is not sampled by platform_dlq_depth (api-only); every
+        # other reject reason is lost usage until someone redrives it.
+        - alert: UsageMeteringFeedRejects
+          expr: sum by (reason) (increase(commercial_usage_metering_ingest_rejected_total{ {{- $s -}},reason!="content",reason!="purged_tenant"}[15m])) > 0
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: Usage messages were dead-lettered ({{ "{{ $labels.reason }}" }})
+            description: Records with this reject reason were sent to the DLQ and are not counted until redriven. Runbook docs/runbooks/feed-silent-or-ingest-lag.md.
         - alert: UsageMeteringPartitionMissing
           expr: max(commercial_usage_metering_partition_default_rows{ {{- $s -}} }) > 0
           labels: { severity: warning, sev: SEV-3, team: commercial }
@@ -166,6 +174,15 @@ spec:
           annotations:
             summary: Messages in the DLQ of {{ "{{ $labels.queue }}" }}
             description: Inspect the DLQ (schema change, content fields, poison message) before redriving. Runbook docs/runbooks/feed-silent-or-ingest-lag.md.
+        # One stuck event (a UsagePeriodClosed, a quota event) never reaches the
+        # 1,000-event backlog threshold: alert on age as well.
+        - alert: UsageMeteringOutboxStale
+          expr: max(platform_outbox_oldest_pending_age_seconds{ {{- $s -}} }) > 300
+          for: 5m
+          labels: { severity: warning, sev: SEV-3, team: commercial }
+          annotations:
+            summary: The oldest pending outbox event is older than 5 minutes
+            description: An event (quota event, UsagePeriodClosed or an audit entry) is not being published; the quota-event SLO is 5 s. Runbook docs/runbooks/README.md.
         - alert: UsageMeteringOutboxBacklog
           expr: max(platform_outbox_pending_events{ {{- $s -}} }) > 1000
           for: 10m

@@ -233,12 +233,43 @@ func (Ingest) Records(payer domain.Payer, n int) {
 	}
 }
 
+var (
+	taskClassMu      sync.RWMutex
+	taskClassAllowed map[string]struct{} // nil: not configured, every value passes (tests)
+)
+
+// SetTaskClasses limits the task_class label to the values of TASK_CLASS_MAP
+// (plus "unknown"): the feed's task_class is free text up to 64 characters, so
+// an unbounded label would let a producer grow the series count.
+func SetTaskClasses(classes []string) {
+	set := make(map[string]struct{}, len(classes))
+	for _, c := range classes {
+		set[c] = struct{}{}
+	}
+	taskClassMu.Lock()
+	taskClassAllowed = set
+	taskClassMu.Unlock()
+}
+
+func boundedTaskClass(c string) string {
+	taskClassMu.RLock()
+	defer taskClassMu.RUnlock()
+	if taskClassAllowed == nil {
+		return c
+	}
+	if _, ok := taskClassAllowed[c]; ok {
+		return c
+	}
+	return domain.UnknownTaskClass
+}
+
 // Tokens counts inserted tokens.
 func (Ingest) Tokens(payer domain.Payer, taskClass, plan string, tokens int64) {
 	if registered() {
 		if plan == "" {
 			plan = "unknown"
 		}
+		taskClass = boundedTaskClass(taskClass)
 		TokensIngestedTotal.WithLabelValues(string(payer), taskClass, plan).Add(float64(tokens))
 	}
 }

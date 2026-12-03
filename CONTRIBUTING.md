@@ -5,7 +5,7 @@ This is an internal Commercial microservice for the XpertPMS platform. This guid
 ## Prerequisites
 
 - Go 1.26.11+ (matches `go.mod`)
-- Docker (PostgreSQL + PgBouncer + Valkey + floci + floci-ui for local runs; testcontainers for the Postgres and integration suites)
+- Docker (PostgreSQL 19 + PgBouncer + Valkey + floci + floci-ui for local runs; testcontainers for the Postgres and integration suites)
 - `golangci-lint` and `go-arch-lint` are managed as Go tools (`go tool golangci-lint`, `make arch-lint`): no separate install
 - `jq` (the Claude Code guard hook needs it), `helm` and `promtool` for `make helm-check`, `trivy` for the pre-push scan
 - `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC/*` (private module access; also `GONOSUMDB` for the same prefix)
@@ -18,7 +18,7 @@ git clone git@github.com:BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-servic
 cd commercial-usage-metering-service
 make setup        # copies .env-example → .env and installs .githooks (pre-commit, pre-push)
 make tidy         # go mod tidy
-make docker-up    # PostgreSQL + PgBouncer + Valkey + floci (SNS/SQS/Glue, free) + floci-ui (console)
+make docker-up    # PostgreSQL 19 + PgBouncer + Valkey + floci (SNS/SQS/Glue, free) + floci-ui (console)
 make migrate      # apply the schema as usage_migrate (MIGRATION_DATABASE_URL)
 make lint         # verify the linter passes
 make test         # unit + postgres + integration (requires Docker)

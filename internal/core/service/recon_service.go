@@ -39,7 +39,12 @@ type ReconConfig struct {
 type ReconService struct {
 	d   ReconDeps
 	cfg ReconConfig
+	sem chan struct{} // bounds the runs executing at once in this process
 }
+
+// maxConcurrentRecons bounds the reconciliations a process runs together: each
+// holds a parsed export in memory, and UM-O2 runs in the api beside tenant traffic.
+const maxConcurrentRecons = 2
 
 // NewReconService wires it.
 func NewReconService(d ReconDeps, cfg ReconConfig) *ReconService {
@@ -55,7 +60,7 @@ func NewReconService(d ReconDeps, cfg ReconConfig) *ReconService {
 	if cfg.Thresholds == (domain.ReconThresholds{}) {
 		cfg.Thresholds = domain.ReconThresholds{Pct: 2, Tokens: 1_000_000}
 	}
-	return &ReconService{d: d, cfg: cfg}
+	return &ReconService{d: d, cfg: cfg, sem: make(chan struct{}, maxConcurrentRecons)}
 }
 
 // ReconRequest is UM-O2's body.
@@ -99,7 +104,11 @@ func (s *ReconService) Start(ctx context.Context, req ReconRequest) (string, err
 		return "", err
 	}
 	run.RunID = id
-	s.cfg.Spawn(func() { _ = s.executeSafe(context.WithoutCancel(ctx), run) })
+	s.cfg.Spawn(func() {
+		s.sem <- struct{}{}
+		defer func() { <-s.sem }()
+		_ = s.executeSafe(context.WithoutCancel(ctx), run)
+	})
 	return id, nil
 }
 
