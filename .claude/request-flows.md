@@ -19,7 +19,7 @@ The worker reads `quota:usage:{tenant}:api_request_budget_monthly:{YYYY-MM}` for
 
 ## 8.3 Quota evaluation
 
-Per touched `(tenant, period, resource)` with a finite limit `L`: `used ≥ L` → exceeded (a warning first if none was logged for `L`); `used ≥ 0.8·L` → warned. A raised limit above `used` after `exceeded` sets `restore_pending` (no new warning); a lowered limit re-evaluates against the new `L`; unlimited clears the state. Events are once-only per limit value (`quota_event_log` PK). Nothing blocks.
+Per touched `(tenant, period, resource)` with a finite limit `L`: `used ≥ L` → exceeded (a warning first if none was logged for `L`); `used ≥ 0.8·L` → warned. A raised limit above `used` after `exceeded` sets `restore_pending` (no new warning); a lowered limit re-evaluates against the new `L`; unlimited clears the state. Events are once-only per limit value within an **episode** (`quota_event_log` PK includes `episode`, the number of `TenantQuotaRestored` already logged; migration `000008`): a restore starts the next episode, so a limit that returns to an earlier value (pack, expiry, pack) is announced and restored again. Nothing blocks.
 
 ## 8.4 Limit propagation and the ceiling read-back
 

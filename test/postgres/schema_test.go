@@ -273,7 +273,7 @@ func TestMigrations_DownThenUpAgain(t *testing.T) {
 	d := newDB(t)
 	ctx := context.Background()
 	runner := &pgmigrate.Runner{FS: os.DirFS(repoFile("internal", "adapter", "outbound", "postgres", "migrations")), DSN: d.dsn["usage_migrate"]}
-	require.NoError(t, runner.Down(ctx, 7)) // every domain migration (000001–000007)
+	require.NoError(t, runner.Down(ctx, 8)) // every domain migration (000001–000008)
 	assert.Zero(t, queryInt(t, ctx, d.super, `SELECT count(*) FROM pg_tables WHERE schemaname = 'public'
 		AND tablename IN ('tenant_metering', 'usage_events', 'period_totals', 'purged_tenants')`))
 	assert.Zero(t, queryInt(t, ctx, d.super, `SELECT count(*) FROM pg_policies WHERE tablename = 'pending_audit_entries'`))

@@ -15,6 +15,7 @@ Database `usage`. Design: LLD §4. Migrations: `internal/adapter/outbound/postgr
    - `000005_retention_and_reconciliation`: `usage_drop_event_partitions`, `reconciliation_runs.last_error`, `period_totals.late_tokens` and `trial_profile` (B-56, B-57, B-62, B-63)
    - `000006_render_applies_retention`: `GRANT DELETE ON render_applies TO usage_system` (the prune job)
    - `000007_hot_row_tuning`: `fillfactor` 70/80 and early autovacuum on `usage_counters`, `usage_periods`, `tenant_metering` (HOT updates on the ingest path; storage parameters only, B-81)
+   - `000008_quota_event_episode`: `quota_event_log.episode` and the primary key `(…, limit_value, episode)` (B-82)
 
 A migration on `origin/main` is never edited (the guard hook blocks it). Add `NNNNNN_<name>.{up,down}.sql`.
 
@@ -97,7 +98,7 @@ The close job claims `closing` rows with `close_run_id IS NULL` as well as `open
 - **`limit_sync_state`:** one row per tenant and target. An unchanged desired value keeps its `desired_at` and attempts, and a target already holding it is acknowledged at the new version. A lower version never overwrites (USG-INV-7).
 - **`frozen`:** the row is frozen while the tenant is not `active`, or while ENT-I1 says `suspended`.
 - **`gateway_tokens`:** `acked_*` means the read-back equalled `desired_value`. `observed_value` and `mismatch_since` hold the last difference. The CHECKs of §4.2.7 keep it from ever being rendered.
-- **Restores** are logged in `quota_event_log` with `limit_value` = the restore limit, or 0 for unlimited. A restore's limit is always above `used ≥ 0`, so 0 is unambiguous (B-16).
+- **Restores** are logged in `quota_event_log` with `limit_value` = the restore limit, or 0 for unlimited. A restore's limit is always above `used ≥ 0`, so 0 is unambiguous (B-16). `episode` (000008) is the number of restores logged for the (tenant, period, resource) when a row is written: the key is `(…, limit_value, episode)`, so Warning/Exceeded stay once per limit value within an episode and each restore opens the next (B-82).
 - **Purge** keeps a rendered target's rows that may have reached an enforcement point, until the worker has removed the tenant there (B-21).
 
 ## Period close (P5)

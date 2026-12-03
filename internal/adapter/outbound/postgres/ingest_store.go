@@ -288,6 +288,11 @@ func (IngestStore) SaveCounterState(ctx context.Context, key port.CounterKey, s 
 	return err
 }
 
+// restoredCount is the current episode of a (tenant $1, period $2, resource $3):
+// how many TenantQuotaRestored events are logged for it.
+const restoredCount = `(SELECT count(*) FROM quota_event_log
+		WHERE tenant_id = $1 AND period_start = $2 AND resource = $3 AND event_type = 'TenantQuotaRestored')`
+
 // LogQuotaEvent inserts into quota_event_log; the key makes it at most once
 // per limit (USG-EVT-1). It reports whether the row is new.
 func (IngestStore) LogQuotaEvent(ctx context.Context, key port.CounterKey, ev domain.QuotaEvent, eventID string) (bool, error) {
@@ -295,8 +300,12 @@ func (IngestStore) LogQuotaEvent(ctx context.Context, key port.CounterKey, ev do
 	if err != nil {
 		return false, err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO quota_event_log (tenant_id, period_start, resource, event_type, limit_value, used, event_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+	// The episode is the number of restores logged so far: a Warning or Exceeded
+	// is once per limit value within an episode (USG-EVT-1), and a restore starts
+	// the next one. The counter row is locked by the caller's update, which
+	// serialises this with CompleteRestore.
+	tag, err := tx.Exec(ctx, `INSERT INTO quota_event_log (tenant_id, period_start, resource, event_type, limit_value, used, event_id, episode)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, `+restoredCount+`) ON CONFLICT DO NOTHING`,
 		key.TenantID, key.PeriodStart, string(key.Resource), string(ev.Type), ev.Limit, ev.Used, eventID)
 	if err != nil {
 		return false, err
