@@ -217,6 +217,8 @@ The ingress configuration API (`ratelimitconfig`) and the read-only rate-limit V
 | `TenantQuotaRestored` | `usage-events` | Only when every enforcement target admits the tenant again (`cause`: `limit_raised`, `window_reset`, …) |
 | `UsagePeriodClosed` | `usage-events` | Per tenant and period, revisioned; filtered to Billing and Audit Log |
 
+**Retrieval & Generation** (AI team) consumes `TenantQuotaRestored` on `usage-rag-q` to resume runs suspended on quota: `resource = llm_tokens` resumes them, `api_requests` is acknowledged and ignored. It decodes Glue (their PR #32, merged). It calls no API of ours and touches no quota key. Platform provisions the subscription (`EventType = TenantQuotaRestored`, raw delivery). Check: [`docs/contract-findings/2026-12-03-retrieval-generation-compat-check.md`](docs/contract-findings/2026-12-03-retrieval-generation-compat-check.md).
+
 Events are plain envelopes (platform-events), Glue-framed outside dev, with an `EventType` message attribute for SNS filters. Schemas: `internal/adapter/outbound/eventbus/schemas/` (derived from `api/asyncapi.yaml` by `make extract-schemas`).
 
 ### 7. Background jobs you may observe

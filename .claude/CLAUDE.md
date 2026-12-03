@@ -24,6 +24,8 @@ Update this table and the CHANGELOG in each phase's PR.
 
 **After P8 — production-readiness review (LLD B-77, PR #14, branch `fix/production-readiness`).** Ingest locks the period `FOR SHARE` against an in-flight close; poison-message isolation in the feed; the `past_time_clamp` reject (`LATE_RECORD_REVISION_WINDOW` + 1 day); leader-check timeout and `worker_leader` gauge; migration `000006` and `render_applies` pruning (`RENDER_APPLIES_RETENTION_DAYS`); release deploys only stable tags, by digest, with a health gate and rollback; four new alerts. Before go-live: set `USAGE_METERING_OPERATOR_JWT_ISSUER` and `_JWKS_URI`, add reviewers to the `production` environment, and run the release workflow once. Details: CHANGELOG and `docs/lld/rev-0.6-pending.md` (B-77).
 
+**Since then (3 Dec):** Entitlements and Audit Log contract checks (B-78, B-79; PRs #15, #16). PR #17: the Retrieval & Generation (R&G) check (B-80). R&G is compatible on the feed record, the `TenantQuotaRestored` envelope and Glue framing, and the Valkey keys (it touches none); it calls no UM API. Their `usage-rag-q` Glue fix is merged (PR #32, `99db4f5`). Still open: the `gateway-usage-q` subscription must have `RawMessageDelivery=true` (B-70), and the `usage-rag-q` subscription (`EventType = TenantQuotaRestored`, raw) is Platform's. Local stack: `floci-ui` console on :4506.
+
 ## What the service is (LLD §2)
 
 It **counts** usage (LLM tokens from the AI team's feed, API requests sampled from the ingress counters), **raises** quota events (`TenantQuotaWarning`, `TenantQuotaExceeded`, `TenantQuotaRestored`), **propagates** Entitlements' limits to the ingress and the Gateway allow-list, **reads back** the token ceiling Entitlements publishes in Valkey (ENT-D13), **closes** monthly periods and reports add-on consumption to Entitlements (ENT-I3), and settles before a pack expires (UM-I2).
@@ -34,7 +36,7 @@ It **never enforces** (USG-INV-1), **never computes a limit** (USG-INV-2), **nev
 
 ```bash
 make setup          # .env from .env-example; install git hooks
-make docker-up      # Postgres (5437) + PgBouncer (5436) + Valkey (6385) + floci (4571)
+make docker-up      # Postgres (5437) + PgBouncer (5436) + Valkey (6385) + floci (4571) + floci-ui (4506, console)
 make migrate        # apply migrations (MIGRATION_DATABASE_URL, usage_migrate)
 make run            # api on :8080 (HTTP_PORT), metrics on :9090 (needs docker-up: floci consumer queues)
 make run-ingest     # ingest (needs docker-up: floci gateway-usage-q)
@@ -78,6 +80,7 @@ Processes: `api` (`cmd/server`), `ingest` (`cmd/ingest`), `worker` (`cmd/worker`
 - **`UsagePeriodClosed` hold (Audit Log D-33):** don't enable period closes in a shared environment until Audit Log confirms the `usage-audit-q` filter is set there. Staging and prod render `cronjobs.holdPeriodClose: true` (suspends `period-close`, `period-close-catchup`, `late-usage-reclose`); set it `false` only after that confirmation. A new `usage-events` type that should be audited is handed off to Audit Log before it is published.
 - **LLD changes:** the approved LLD isn't edited during the build. Add each change to `docs/lld/rev-0.6-pending.md`.
 - **Contracts owned elsewhere are not changed here.** If Entitlements, the AI team or Platform edge code disagrees with the LLD, report it (contract-checker agent).
+- **Retrieval & Generation (AI team) consumes `TenantQuotaRestored` on `usage-rag-q`** (Glue-decoded; `resource = llm_tokens` resumes runs, `api_requests` is acked). It calls no UM API and writes no quota key. Check: `docs/contract-findings/2026-12-03-retrieval-generation-compat-check.md`.
 - **Open with the AI team:** usage feed (UM-OQ-12) is built against the LLD schema behind a pinned copy and a contract test; the Gateway allow-list renderer (UM-OQ-11) is built against the unagreed §18.2 body `{tenant_id, tier}` and stays off while `GATEWAY_CONFIG_BASE_URL` is unset; don't set it before the contract is agreed.
 
 ## Contract test against a real Entitlements (LLD §18.7)

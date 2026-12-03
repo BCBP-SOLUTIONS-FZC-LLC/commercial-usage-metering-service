@@ -112,6 +112,7 @@ CI gates (`make ci`): tidy, fmt-check, vet, lint (with the platform-library `for
 |---|---|---|
 | Entitlements | ENT-I1 (read), ENT-I3 (drawdown), UM-I2 (they call us), `TenantEntitlementsChanged`, the ENT-D13 Valkey keys | contract test last run against `e574af6` (PR #28); `FEATURE_CONVERSION_RESET` must match; the reconciler pod needs a native sidecar under STRICT mTLS |
 | AI team | the usage feed (an envelope with a UUID `id`), the Gateway allow-list (UM-OQ-11, unagreed) | hand-off `docs/contract-findings/2026-12-02-handoff-to-ai-team-usage-feed-envelope.md`; feed off until they say it is live |
+| Retrieval & Generation (AI team) | consumes `TenantQuotaRestored` on `usage-rag-q` (Glue); its runs reach us only through the usage feed | checked 3 Dec at R&G `99db4f5`: compatible; the `usage-rag-q` subscription and raw delivery on `gateway-usage-q` are Platform's to provision (B-70); `docs/contract-findings/2026-12-03-retrieval-generation-compat-check.md` |
 | Platform edge | gateway routes (UM-T1, UM-O1…O7), the ingress configuration API, the rate-limit Valkey read-only ACL | a new caller, path or egress peer changes the LLD table, the policy and `access_matrix_test.go` together |
 | IAM | lifecycle events (`iam-tenant-events`, `iam-membership-events`) | never called (USG-INV-11) |
 | Billing | `UsagePeriodClosed` (revisioned), UM-I1 | no UM-I1 caller yet |
