@@ -217,6 +217,8 @@ The ingress configuration API (`ratelimitconfig`) and the read-only rate-limit V
 | `TenantQuotaRestored` | `usage-events` | Only when every enforcement target admits the tenant again (`cause`: `limit_raised`, `window_reset`, …) |
 | `UsagePeriodClosed` | `usage-events` | Per tenant and period, revisioned; filtered to Billing and Audit Log |
 
+**Retrieval & Generation** (AI team) consumes `TenantQuotaRestored` on `usage-rag-q` to resume runs suspended on quota: `resource = llm_tokens` resumes them, `api_requests` is acknowledged and ignored. It decodes Glue (their PR #32, merged). It calls no API of ours and touches no quota key. Platform provisions the subscription (`EventType = TenantQuotaRestored`, raw delivery). Check: [`docs/contract-findings/2026-12-03-retrieval-generation-compat-check.md`](docs/contract-findings/2026-12-03-retrieval-generation-compat-check.md).
+
 Events are plain envelopes (platform-events), Glue-framed outside dev, with an `EventType` message attribute for SNS filters. Schemas: `internal/adapter/outbound/eventbus/schemas/` (derived from `api/asyncapi.yaml` by `make extract-schemas`).
 
 ### 7. Background jobs you may observe
@@ -242,7 +244,7 @@ Each close job writes one AL-5 entry per run and pushes its metrics to the Pushg
 ### Prerequisites
 
 - Go 1.26.11+ (matches `go.mod`)
-- Docker (Postgres + PgBouncer + Valkey + floci; testcontainers for the Postgres tests)
+- Docker (Postgres + PgBouncer + Valkey + floci + floci-ui; testcontainers for the Postgres tests)
 - `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC/*` and an SSH key registered with the org (the `platform-*` modules are private)
 - `jq` (the Claude Code guard hook needs it); `golangci-lint` is a Go tool (`go tool golangci-lint`), no separate install
 
@@ -252,7 +254,7 @@ Each close job writes one AL-5 entry per run and pushes its metrics to the Pushg
 git clone git@github.com:BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service.git
 cd commercial-usage-metering-service
 make setup        # .env from .env-example; install git hooks
-make docker-up    # Postgres :5437, PgBouncer :5436, Valkey :6385, floci :4571 (SNS/SQS/Glue)
+make docker-up    # Postgres :5437, PgBouncer :5436, Valkey :6385, floci :4571 (SNS/SQS/Glue), floci-ui :4506 (console)
 make migrate      # apply the schema as usage_migrate (MIGRATION_DATABASE_URL)
 make run          # api on :8080, metrics on :9090 (needs docker-up: the consumer queues)
 ```
@@ -540,6 +542,7 @@ Invariant scripts (`make invariant-checks`): RLS GUC binding, Valkey read-only, 
 | `pgbouncer` | 5436 | Transaction pooling in front of Postgres (the app pool) |
 | `valkey` (8) | 6385 | Not used by any process (the UM-T1 cache is not built); kept for parity |
 | `floci` | 4571 | SNS, SQS and Glue; `scripts/init-floci.sh` creates the topology |
+| `floci-ui` | 4506 | Web console for floci: queues, topics and message counts |
 | `app` | 8083 / 9093 | The image itself; `docker compose up app` builds it (needs `GO_PRIVATE_TOKEN`) |
 
 ### Building the service image

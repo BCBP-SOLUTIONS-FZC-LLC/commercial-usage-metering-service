@@ -2,7 +2,7 @@
 
 All notable changes to this service are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows SemVer ([VERSIONING.md](VERSIONING.md)).
 
-This service has never been deployed to any environment: there is no released version yet, so everything lives under `[Unreleased]`. The file records what is true now and what is still outstanding, newest first. The build itself followed phases P0 to P8 from the approved LLD (`docs/lld/commercial-lld-usage-metering-service.md`, rev 0.5; plan in `docs/usage-metering-implementation-prompt.md`); each phase's entry is kept below with its PR. Every change the build found against the LLD is listed in `docs/lld/rev-0.6-pending.md` (B-1 to B-76); the approved LLD itself is not edited during the build. Section titles carry the date and, where there is one, the PR or LLD change.
+This service has never been deployed to any environment: there is no released version yet, so everything lives under `[Unreleased]`. The file records what is true now and what is still outstanding, newest first. The build itself followed phases P0 to P8 from the approved LLD (`docs/lld/commercial-lld-usage-metering-service.md`, rev 0.5; plan in `docs/usage-metering-implementation-prompt.md`); each phase's entry is kept below with its PR. Every change the build found against the LLD is listed in `docs/lld/rev-0.6-pending.md` (B-1 to B-80); the approved LLD itself is not edited during the build. Section titles carry the date and, where there is one, the PR or LLD change.
 
 ## [Unreleased]
 
@@ -12,11 +12,23 @@ This service has never been deployed to any environment: there is no released ve
 - **Audit Log: the `usage-audit-q` filter (blocks enabling period closes).** Do not enable period closes in a shared environment until Audit Log confirms the filter for `UsagePeriodClosed` is set there (D-33). A new `usage-events` type that should be audited is handed off to Audit Log before it is published.
 - **AWS topology and Glue (blocks a staging deploy).** The topic, the four queues with DLQs, the subscriptions with raw delivery and the `EventType = ModelCallCompleted` filter on `gateway-usage-q`, and the registration of the `usage-events` schemas in CI are not built (`deploy/messaging`, LLD rev 0.6 B-70). The api refuses to start without its Glue schemas.
 - **AI team: the usage feed.** The feed stays off until the AI team says it is live; `INGEST_REQUIRE_PAYER` stays off until then. Open with them: the production Gateway routes (they must set `preserveXRequestID` for `call_id` to be the caller's id), the eight Bedrock `backend` values and the inference-profile question (with Product), and the Gateway allow-list contract (UM-OQ-11; `GATEWAY_CONFIG_BASE_URL` stays unset until it is agreed). `UsageMeteringFeedSilent` renders only when Prometheus scrapes the Gateway's `gen_ai_server_request_duration_seconds` and `prometheusRule.gatewayTrafficExpr` is set.
+- **AI team (Retrieval & Generation): automatic resume.** Their `usage-rag-q` consumer had no `glue=True` (`runtime.py:61` at `18cf335`), so every `TenantQuotaRestored` would have been dead-lettered. Fixed and merged in their PR #32 (`99db4f5`, `glue=True` at `runtime.py:66`). Still open: the Worker Pool workflow client (until then the messages park in the DLQ), the `usage-rag-q` subscription (`EventType = TenantQuotaRestored`, raw delivery) and raw delivery on `gateway-usage-q` (their e2e script ran with wrapped delivery and corrected in R&G PR #33, open and not yet rerun against floci); follow-up and a sample envelope in `docs/contract-findings/2026-12-03-retrieval-generation-reply.md`.
 - **Finance and Billing: the rerank billing unit.** Rerank carries no token count; if it is to be reconciled, its billing unit must come from them.
 - **Entitlements contract test.** Re-run `test/integration/entitlements_contract_test.go` against a real Entitlements before the first deployment to each environment ([results](docs/contract-findings/2026-12-01-entitlements-contract-test-results.md)).
 - **platform-gincommon gaps (reported, not worked around).** Error responses never carry `tenantId` (gincommon takes it only from its verified `RequestContext`, and this service reads `x-tenant-id` itself); the `swag` spec is Swagger 2.0 and cannot take gincommon's OpenAPI 3 `problem.OpenAPIComponents()`, so error responses are not yet in the spec; there is no Pushgateway helper, so `metrics/push.go` keeps the one direct `client_golang` use.
 - **Operator routes' gateway JWT (blocks a staging or prod deploy).** The chart now refuses to render without `gateway.operator.jwt.issuer` and `jwksURI`; the release pipeline needs the variables `USAGE_METERING_OPERATOR_JWT_ISSUER` and `USAGE_METERING_OPERATOR_JWKS_URI` (Platform edge's platform-realm JWT provider). Also set required reviewers on the `production` GitHub environment, and confirm the kube-state-metrics series the new alerts use exist in the target Prometheus.
 - **Not run:** `scripts/init-floci.sh` was changed for the `gateway-events` topic and the filter but not run against floci.
+
+### Added (2026-12-03 — Retrieval & Generation compatibility check, LLD B-80)
+
+- `docs/contract-findings/2026-12-03-retrieval-generation-compat-check.md`: this service against `llm-retrieval-generation` `99db4f5`. Compatible on the feed record, dedupe, the `TenantQuotaRestored` envelope, Glue and payload, and the Valkey keys; no HTTP calls either way. Open: provisioning (raw delivery, the `usage-rag-q` subscription).
+- `docker-compose.yml`: `floci-ui` (`floci/floci-ui:0.5.0`, console on `localhost:4506`) beside floci; `make help`, README and CONTRIBUTING list the port.
+- Docs aligned: README (§6 consumers), ARCHITECTURE, `.claude/` (status, counterparts, events), LLD rev-0.6-pending B-80.
+
+### Added (2026-12-03 — Retrieval & Generation follow-up)
+
+- `TestQuotaRestoredGlueEnvelope_Sample` pins a Glue-framed `TenantQuotaRestored` envelope (`internal/adapter/outbound/eventbus/testdata/`), the sample promised to the AI team, and checks that platform-events' decode codec recovers the payload.
+- `docs/contract-findings/2026-12-03-retrieval-generation-reply.md`: the contract re-check against `llm-retrieval-generation` `18cf335` found one mismatch, on their side (`glue=True` on `usage-rag-q`); it also answers their open question (`resource` is `llm_tokens`).
 
 ### Added (2026-12-02 — the `.claude` agent notes)
 

@@ -5,7 +5,7 @@ This is an internal Commercial microservice for the XpertPMS platform. This guid
 ## Prerequisites
 
 - Go 1.26.11+ (matches `go.mod`)
-- Docker (PostgreSQL + PgBouncer + Valkey + floci for local runs; testcontainers for the Postgres and integration suites)
+- Docker (PostgreSQL + PgBouncer + Valkey + floci + floci-ui for local runs; testcontainers for the Postgres and integration suites)
 - `golangci-lint` and `go-arch-lint` are managed as Go tools (`go tool golangci-lint`, `make arch-lint`): no separate install
 - `jq` (the Claude Code guard hook needs it), `helm` and `promtool` for `make helm-check`, `trivy` for the pre-push scan
 - `GOPRIVATE=github.com/BCBP-SOLUTIONS-FZC-LLC/*` (private module access; also `GONOSUMDB` for the same prefix)
@@ -18,7 +18,7 @@ git clone git@github.com:BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-servic
 cd commercial-usage-metering-service
 make setup        # copies .env-example → .env and installs .githooks (pre-commit, pre-push)
 make tidy         # go mod tidy
-make docker-up    # PostgreSQL + PgBouncer + Valkey + floci (SNS/SQS/Glue, free)
+make docker-up    # PostgreSQL + PgBouncer + Valkey + floci (SNS/SQS/Glue, free) + floci-ui (console)
 make migrate      # apply the schema as usage_migrate (MIGRATION_DATABASE_URL)
 make lint         # verify the linter passes
 make test         # unit + postgres + integration (requires Docker)
@@ -29,7 +29,7 @@ Unit tests only (no Docker): `make test-unit`. The other processes: `make run-in
 
 `make setup` (or `make install-hooks`) installs three hooks from `.githooks/` (copies; re-run it after a hook changes). **`pre-commit`** refuses a commit on `main`, a staged `.env` or `.go_private_token`, and a change to a migration already on `origin/main`; for Go, module, lint, architecture or API changes it then runs `tidy`, `fmt-check`, `lint`, `arch-lint`, `invariant-checks`, `check-metrics` and the Swagger drift check (about 15 seconds; a docs-only commit skips them), and reminds you about the CHANGELOG. **`commit-msg`** blocks an empty subject and warns past 72 characters. **`pre-push`** refuses a direct push to `main`, then builds the image and runs the Trivy CVE scan as CI's "Trivy CVE scan" job does (a few minutes on a cold cache; `PREPUSH_FULL=1` also runs `make ci`). Switches: `git commit --no-verify` / `git push --no-verify`, `ALLOW_COMMIT_ON_MAIN=1`, `ALLOW_PUSH_MAIN=1`, `SKIP_TRIVY=1`; a push that only deletes remote branches is skipped. Details: [`.githooks/README.md`](.githooks/README.md).
 
-Host ports are deliberately offset so this runs next to the IAM and Entitlements stacks: PgBouncer `5436`, direct Postgres `5437`, Valkey `6385`, floci `4571`, the containerised app `8083`/`9093`. If `make docker-up` fails with "port is already allocated", another stack holds one of them.
+Host ports are deliberately offset so this runs next to the IAM and Entitlements stacks: PgBouncer `5436`, direct Postgres `5437`, Valkey `6385`, floci `4571`, floci-ui `4506` (the console), the containerised app `8083`/`9093`. If `make docker-up` fails with "port is already allocated", another stack holds one of them.
 
 ## Project layout
 
