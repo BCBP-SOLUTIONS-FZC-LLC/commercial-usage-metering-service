@@ -455,6 +455,55 @@ func TestSync_RestoreAfterReadBack(t *testing.T) {
 		WHERE tenant_id = $1 AND event_type = 'TenantQuotaRestored' AND limit_value = 2000 AND cause = 'limit_raised'`, tenant))
 }
 
+// A limit that returns to an earlier value within a period (pack added, pack
+// expired, pack added again) is a new episode: the second Exceeded and the
+// second Restored are emitted, not dropped by a log key that has seen the
+// limit before. Without it the restore cleared restore_pending and sent
+// nothing, so the AI team's runs were never resumed.
+func TestSync_LimitReturnsToAnEarlierValue(t *testing.T) {
+	d := newDB(t)
+	ctx := context.Background()
+	w := newWorker(t, d, true)
+	tenant := newTenant()
+	knownLimit(t, d, tenant, 1000)
+	ingest := ingestService(t, d, *w.now)
+	_, err := ingest.IngestBatch(ctx, []domain.UsageRecord{usage(tenant, w.now.Add(-time.Minute), 1000, domain.PayerTenant)})
+	require.NoError(t, err)
+
+	events := func(typ string) int64 {
+		return queryInt(t, ctx, d.system, `SELECT count(*) FROM outbox_events WHERE event_type = $1 AND tenant_id = $2`, typ, tenant)
+	}
+	raise := func(version int64, limit int64) int {
+		w.ent.sets[tenant] = limits(tenant, version, limit, nil)
+		w.ceilings.obs[tenant] = domain.ObservedCeiling{Value: limit}
+		w.sync(t, d, tenant)
+		require.NoError(t, w.svc.CheckCeilings(ctx, nil, true))
+		n, err := w.svc.EmitRestores(ctx)
+		require.NoError(t, err)
+		return n
+	}
+	require.Equal(t, int64(1), events("TenantQuotaExceeded"))
+
+	assert.Equal(t, 1, raise(2, 2000), "first restore")
+	assert.Equal(t, int64(1), events("TenantQuotaRestored"))
+
+	// The pack expires: the limit is 1000 again and the tenant is over it.
+	w.ent.sets[tenant] = limits(tenant, 3, 1000, nil)
+	w.ceilings.obs[tenant] = domain.ObservedCeiling{Value: 1000}
+	w.sync(t, d, tenant)
+	assert.Equal(t, int64(2), events("TenantQuotaExceeded"), "exceeded again at the same limit is a new episode")
+
+	assert.Equal(t, 1, raise(4, 2000), "second restore at the same limit")
+	assert.Equal(t, int64(2), events("TenantQuotaRestored"), "the restore at 2000 is emitted again, not dropped")
+	assert.Zero(t, queryInt(t, ctx, d.system, `SELECT count(*) FROM usage_counters WHERE tenant_id = $1 AND restore_pending`, tenant))
+
+	// A redelivery inside one episode is still dropped (USG-EVT-1).
+	n, err := w.svc.EmitRestores(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	assert.Equal(t, int64(2), events("TenantQuotaRestored"))
+}
+
 // §12: while FEATURE_LIMIT_RENDER is off no restore is emitted.
 func TestSync_NoRestoreWithRenderOff(t *testing.T) {
 	d := newDB(t)

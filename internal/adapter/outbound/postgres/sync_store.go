@@ -473,8 +473,9 @@ func (SyncStore) RestoreCandidates(ctx context.Context, now time.Time, limit int
 }
 
 // CompleteRestore clears restore_pending and logs the restore. A counter no
-// longer pending (re-evaluated meanwhile) or a restore already logged for
-// this limit reports false, and nothing is enqueued.
+// longer pending (re-evaluated meanwhile) reports false, and nothing is
+// enqueued. Each restore opens a new episode of quota_event_log (migration
+// 000008), so a limit that returns to an earlier value restores again.
 func (SyncStore) CompleteRestore(ctx context.Context, c port.RestoreCandidate, limit *int64, eventID string) (bool, error) {
 	tx, err := txOf(ctx)
 	if err != nil {
@@ -490,13 +491,19 @@ func (SyncStore) CompleteRestore(ctx context.Context, c port.RestoreCandidate, l
 	if limit != nil {
 		logged = *limit
 	}
-	tag, err = tx.Exec(ctx, `INSERT INTO quota_event_log (tenant_id, period_start, resource, event_type, limit_value, used, cause, event_id)
-		VALUES ($1, $2, $3, 'TenantQuotaRestored', $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+	tag, err = tx.Exec(ctx, `INSERT INTO quota_event_log (tenant_id, period_start, resource, event_type, limit_value, used, cause, event_id, episode)
+		VALUES ($1, $2, $3, 'TenantQuotaRestored', $4, $5, $6, $7, `+restoredCount+`) ON CONFLICT DO NOTHING`,
 		c.Key.TenantID, c.Key.PeriodStart, string(c.Key.Resource), logged, c.CurrentUsed, string(c.Cause), eventID)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	if tag.RowsAffected() != 1 {
+		// The episode is the count of restores, and the counter row is locked, so a
+		// second Restored cannot collide. If one does, fail the transaction: clearing
+		// restore_pending without an event would leave the AI team's runs suspended.
+		return false, fmt.Errorf("restore already logged for the episode (tenant %s, %s)", c.Key.TenantID, c.Key.Resource)
+	}
+	return true, nil
 }
 
 // RemovalRows returns rendered-target rows of offboarded or purged tenants.

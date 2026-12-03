@@ -86,7 +86,8 @@ operations:
       $ref: "#/channels/usageEvents"
     summary: "A tenant reached the warning share (QUOTA_WARNING_PCT) of a limit."
     description: |
-      At most once per tenant, period, resource and limit value (USG-EVT-1).
+      At most once per tenant, period, resource and limit value within an episode (USG-EVT-1);
+      a TenantQuotaRestored ends the episode, so a limit that returns to an earlier value is announced again.
       Consumers: Audit Log (usage-audit-q), Notification (usage-notification-q).
     messages:
       - $ref: "#/components/messages/TenantQuotaWarning"
@@ -98,7 +99,8 @@ operations:
     summary: "A tenant reached a limit."
     description: |
       Informational: the Gateway or the ingress already refuses new calls.
-      At most once per tenant, period, resource and limit value (USG-EVT-1).
+      At most once per tenant, period, resource and limit value within an episode (USG-EVT-1);
+      a TenantQuotaRestored ends the episode, so a limit that returns to an earlier value is announced again.
       Consumers: Audit Log (usage-audit-q), Notification (usage-notification-q).
     messages:
       - $ref: "#/components/messages/TenantQuotaExceeded"

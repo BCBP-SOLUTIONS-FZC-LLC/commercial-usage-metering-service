@@ -212,7 +212,7 @@ The ingress configuration API (`ratelimitconfig`) and the read-only rate-limit V
 
 | Event | SNS topic | Notes |
 |---|---|---|
-| `TenantQuotaWarning` | `usage-events` | At 80 % (`QUOTA_WARNING_PCT`) of a finite limit, once per limit value |
+| `TenantQuotaWarning` | `usage-events` | At 80 % (`QUOTA_WARNING_PCT`) of a finite limit, once per limit value within an episode (a `TenantQuotaRestored` starts the next) |
 | `TenantQuotaExceeded` | `usage-events` | At 100 %; informs, never gates (the Gateway already refuses) |
 | `TenantQuotaRestored` | `usage-events` | Only when every enforcement target admits the tenant again (`cause`: `limit_raised`, `window_reset`, …) |
 | `UsagePeriodClosed` | `usage-events` | Per tenant and period, revisioned; filtered to Billing and Audit Log |

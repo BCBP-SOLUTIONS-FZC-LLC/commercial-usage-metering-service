@@ -6,6 +6,12 @@ This service has never been deployed to any environment: there is no released ve
 
 ## [Unreleased]
 
+### Fixed (2026-12-04 — quota event key, LLD B-82)
+
+- **A restore, or a second exceed, at a limit seen before in the period was silently dropped.** `quota_event_log` was keyed `(tenant, period, resource, event_type, limit_value)`. When a limit returned to an earlier value (a pack, its expiry, another pack: 1000 → 2000 → 1000 → 2000), the second `TenantQuotaExceeded` was dropped as a duplicate, and `CompleteRestore` cleared `restore_pending` and committed with **no** `TenantQuotaRestored`, so Retrieval & Generation never resumed the runs it had suspended on quota.
+- **Fix:** migration `000008_quota_event_episode` adds `episode` (the number of `TenantQuotaRestored` already logged for the tenant, period and resource) to the key. USG-EVT-1 now holds within an episode, and every restore ends one, so a limit that comes back is announced and restored again; a redelivery inside an episode is still dropped. `CompleteRestore` now fails the transaction instead of clearing `restore_pending` if its row cannot be logged. Backward-compatible with the previous release (its inserts take `episode` 0 under `ON CONFLICT DO NOTHING`); the down migration keeps only episode 0.
+- **Test:** `TestSync_LimitReturnsToAnEarlierValue` (it failed on the old key: both events were dropped).
+
 ### Changed (2026-12-03 — PostgreSQL 19)
 
 - **Local stack and tests run PostgreSQL 19** (`postgres:19-alpine`; the compose file had 17 and the testcontainers harness 16). The schema, RLS, grants, partitions and all migrations apply unchanged and `test/postgres` passes on 19.0. Postgres 18+ images keep `PGDATA` under `/var/lib/postgresql/<major>/docker`, so the compose volume is now mounted at `/var/lib/postgresql`; a local volume made by an older major cannot be reused (`docker compose down -v` once, which drops local data).
