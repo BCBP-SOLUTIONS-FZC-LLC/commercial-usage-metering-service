@@ -165,3 +165,20 @@ func TestRecord_FreeTextIsCut(t *testing.T) {
 	assert.Len(t, *r.CorrelationID, domain.CorrelationIDMaxLen)
 	assert.Len(t, *r.Residency, domain.ResidencyMaxLen)
 }
+
+func TestRecord_RejectsNUL(t *testing.T) {
+	for name, set := range map[string]func(*domain.RawUsageRecord){
+		"model_profile":  func(r *domain.RawUsageRecord) { r.ModelProfile = s("a\x00b") },
+		"backend":        func(r *domain.RawUsageRecord) { r.Backend = s("a\x00b") },
+		"task_class":     func(r *domain.RawUsageRecord) { r.TaskClass = s("a\x00b") },
+		"capability":     func(r *domain.RawUsageRecord) { r.Capability = s("a\x00b") },
+		"correlation_id": func(r *domain.RawUsageRecord) { r.CorrelationID = s("a\x00b") },
+		"residency":      func(r *domain.RawUsageRecord) { r.Residency = s("a\x00b") },
+	} {
+		raw := validRaw()
+		set(&raw)
+		_, err := policy.Validate(raw, now)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "NUL", name)
+	}
+}

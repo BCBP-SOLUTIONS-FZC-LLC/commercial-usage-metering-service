@@ -145,7 +145,7 @@ func settlementHandler(cfg SettlementConfig) gin.HandlerFunc {
 			return
 		}
 		ctx := port.WithTenant(c.Request.Context(), tenant)
-		key := "UM-I2:" + idem
+		key := "UM-I2:" + tenant + ":" + idem
 		h := sha256.Sum256([]byte(tenant + "\n" + body.Reason + "\n" + strings.ToLower(body.AddonID)))
 
 		status, stored, found, err := cfg.Idempotency.Replay(ctx, key, h[:])

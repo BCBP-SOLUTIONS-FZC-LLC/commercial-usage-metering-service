@@ -111,3 +111,15 @@ func TestCloseObserver(t *testing.T) {
 	assert.Equal(t, 1.0, testutil.ToFloat64(AddonSettlementsFailed))
 	assert.Equal(t, 1860.0, testutil.ToFloat64(AddonSettlementPendingMaxAgeSeconds))
 }
+
+// The task_class label is limited to TASK_CLASS_MAP values (plus "unknown").
+func TestTokens_TaskClassLabelIsBounded(t *testing.T) {
+	registerForTest(t)
+	SetTaskClasses([]string{"chat"})
+	t.Cleanup(func() { taskClassMu.Lock(); taskClassAllowed = nil; taskClassMu.Unlock() })
+	before := testutil.ToFloat64(TokensIngestedTotal.WithLabelValues("tenant", "unknown", "standard"))
+	Ingest{}.Tokens(domain.PayerTenant, "made-up-by-a-producer", "standard", 7)
+	Ingest{}.Tokens(domain.PayerTenant, "chat", "standard", 5)
+	assert.Equal(t, before+7, testutil.ToFloat64(TokensIngestedTotal.WithLabelValues("tenant", "unknown", "standard")))
+	assert.Equal(t, 5.0, testutil.ToFloat64(TokensIngestedTotal.WithLabelValues("tenant", "chat", "standard")))
+}

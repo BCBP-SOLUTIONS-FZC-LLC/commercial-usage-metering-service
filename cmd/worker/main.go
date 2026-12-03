@@ -336,7 +336,7 @@ func valkeyOptions(raw string) (*redis.Options, error) {
 		return opts, nil
 	}
 	if !strings.Contains(raw, ":") || strings.Contains(raw, "/") {
-		return nil, fmt.Errorf("APICOUNT_VALKEY_URL %q: want redis://user:pass@host:port or host:port", raw)
+		return nil, fmt.Errorf("APICOUNT_VALKEY_URL: want redis://user:pass@host:port or host:port")
 	}
 	return &redis.Options{Addr: raw}, nil
 }

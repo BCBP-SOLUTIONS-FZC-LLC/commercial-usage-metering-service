@@ -48,6 +48,18 @@ This service has never been deployed to any environment: there is no released ve
 - **`make help` is grouped and complete** (Setup, Quality gates, Tests, Run locally, Build/image/chart, Contracts and docs, Housekeeping). It was missing `test-e2e`, `test-helm`, `helm-access-check`, `coverage-gate` and `docker-build`, said `helm-check` renders three value combinations (it renders the base and the dev, staging and prod overlays) and still described the schema registration targets as coming in phase P3.
 - **`make schema-register` and `make schema-verify`** (`scripts/glue-schemas.sh`): register the four produced events' schemas in the Glue registry (create or add a version, floci or real AWS), and check that each resolves to an `AVAILABLE` version, which is what the api's codec requires at start. Run `schema-verify` against an environment before deploying to it (LLD rev 0.6 B-70). The script's flow is tested with a stub `aws` CLI only; it has not run against floci or AWS (no `aws` CLI here, and port 4571 was in use).
 
+### Fixed (2026-12-03 — review of security, correctness and operations, LLD B-81)
+
+- **The feed's inbox was never pruned.** `processed-events-prune` listed the three api queues only; since B-73 every `ModelCallCompleted` envelope claims a `processed_events` row under `gateway-usage-q`, so the highest-volume consumer grew without bound. It is now pruned (14 days).
+- **A stopped feed consumer no longer leaves ingest looking healthy.** If `consumer.Start` returned, ingest only logged it and kept answering `/livez`, counting nothing. The process now exits so Kubernetes restarts it.
+- **`task_class` metric label is bounded** to the `TASK_CLASS_MAP` values plus `unknown` (`metrics.SetTaskClasses`); the feed's free-text class could grow the series count.
+- **NUL bytes in feed text fields are rejected** (`invalid`) instead of failing the Postgres insert and dead-lettering sibling records.
+- **UM-I2's idempotency key is tenant-scoped** (`UM-I2:<tenant>:<key>`), like the other routes.
+- **The worker's `APICOUNT_VALKEY_URL` error no longer echoes the value** (it could hold a password).
+- **Probes** carry `timeoutSeconds: 3` (the Kubernetes default of 1 s made every replica unready together when Postgres or SQS slowed).
+
+Reported, not changed here (design or contract decisions): see `docs/lld/rev-0.6-pending.md` B-81.
+
 ### Fixed (2026-12-03 — Audit Log contract re-check, LLD B-79)
 
 - The reconciliation failure text drops NUL characters before it is stored and put in the AL-5 entry (platform-audit would otherwise drop the entry).

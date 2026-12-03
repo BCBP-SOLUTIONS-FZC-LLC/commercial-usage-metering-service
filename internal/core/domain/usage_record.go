@@ -163,6 +163,12 @@ func (p IngestPolicy) Validate(raw RawUsageRecord, now time.Time) (UsageRecord, 
 		return UsageRecord{}, reject(RejectInvalid, "model_profile and backend must be at most %d characters", IdentifierMaxLen)
 	}
 
+	for _, v := range []*string{&profile, &backend, raw.TaskClass, raw.Capability, raw.CorrelationID, raw.Residency} {
+		if v != nil && strings.ContainsRune(*v, 0) {
+			return UsageRecord{}, reject(RejectInvalid, "text fields must not contain NUL")
+		}
+	}
+
 	rec := UsageRecord{
 		CallID: callID, TenantID: tenantID,
 		TokensIn: *raw.TokensIn, TokensOut: *raw.TokensOut,

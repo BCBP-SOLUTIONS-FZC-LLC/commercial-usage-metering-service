@@ -12,6 +12,7 @@ import (
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/inbound/consumer"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/inbound/feed"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/eventbus"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/adapter/outbound/postgres"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/commercial-usage-metering-service/internal/core/service"
@@ -79,7 +80,7 @@ func runMaintenance(ctx context.Context, job string, pool *pgcommon.Pool, audit 
 		}
 	case "processed-events-prune":
 		var total int64
-		for _, q := range []string{consumer.QueueEntitlementUsage, consumer.QueueTenantUsage, consumer.QueueMembershipUsage} {
+		for _, q := range []string{consumer.QueueEntitlementUsage, consumer.QueueTenantUsage, consumer.QueueMembershipUsage, feed.Queue} {
 			repo, err := postgres.NewIdempotencyRepository(pool, q)
 			if err != nil {
 				return fields, err
