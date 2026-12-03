@@ -8,7 +8,9 @@
 | Checked | `llm-retrieval-generation` @ `18cf335`; eventcommon 0.4.0 (`uv.lock`) |
 | Follows | `2026-12-01-retrieval-generation.md` |
 
-## Still open: `glue=True` on `usage-rag-q` (yours to change)
+## `glue=True` on `usage-rag-q`: fixed in your PR #32 (pending merge)
+
+We made the change in your repo as `llm-retrieval-generation` PR #32 (branch `fix/usage-queue-glue-decoding`); it still needs your review and merge. The description below is the problem and the three edits it contains.
 
 Nothing changed since 1 December. `src/rag/infrastructure/events/runtime.py:61` still builds the `usage-rag-q` consumer without a codec (`QueueSpec.glue` defaults to `False`, line 38), and `tests/unit/test_events_runtime.py:48-58` pins that state: `test_six_queues_with_glue_decoding_on_the_iam_queue_only` asserts only `membership-rag-q` has `glue`. `docs/implementation-plan.md:114` ("`GlueDecodeCodec` on the two IAM queues only (LD-75)") predates our `usage-events` carrying `dataschema`.
 
