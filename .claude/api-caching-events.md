@@ -73,10 +73,10 @@ Each queue has a `-dlq` (queue `maxReceiveCount` 5, consumer-side forward at `SQ
 |---|---|---|
 | `TenantQuotaWarning` | `tenant_id`, `resource`, `used`, `limit`, `threshold_pct`, `period_start`, `period_end`, `plan_code`, `is_trial` | `used ≥ 0.8·L`, once per limit value within an episode (a restore starts the next) |
 | `TenantQuotaExceeded` | the same | `used ≥ L` |
-| `TenantQuotaRestored` | `tenant_id`, `resource`, `cause` (`limit_raised`, `window_reset`, …), limits | only when every target admits the tenant again (USG-INV-5). Consumers: R&G on `usage-rag-q` (resumes quota-suspended runs for `llm_tokens`), Audit Log, Notification |
+| `TenantQuotaRestored` | `tenant_id`, `resource`, `cause` (`limit_raised`, `window_reset`, …), limits | only when every target admits the tenant again (USG-INV-5). Consumers: R&G on `usage-rag-q` (resumes quota-suspended runs for `llm_tokens`), Audit Log, Notification (already emitted, so `usage.quota_restored` ships when Notification wires its queue) |
 | `UsagePeriodClosed` | `tenant_id`, `period_start`, `period_end`, `period_kind`, `revision`, `tokens_total`, `tokens_platform`, `api_requests_total`, `addon_consumed`, `limits`, `is_trial`, `plan_code`, `ingest_complete`, `close_run_id` | per tenant and period; `revision + 1` for a late record or a correction |
 
-The `EventType` message attribute carries the type; payloads are open (`additionalProperties: true`). The actor of every produced event is the system actor (D-30). A new `usage-events` type that should be audited is handed off to Audit Log **before** it is published; one Billing or Notification consume is handed off to them.
+Notification (`usage-notification-q`) filters on `EventType` for the first three types and reads `resource`, `period_end`, `threshold_pct`, `plan_code` and `cause`; `test/unit/notification_contract_test.go` pins them. The `EventType` message attribute carries the type; payloads are open (`additionalProperties: true`). The actor of every produced event is the system actor (D-30). A new `usage-events` type that should be audited is handed off to Audit Log **before** it is published; one Billing or Notification consume is handed off to them.
 
 ### 7.4 Envelope
 
