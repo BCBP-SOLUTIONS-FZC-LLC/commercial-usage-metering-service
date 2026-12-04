@@ -6,6 +6,12 @@ This service has never been deployed to any environment: there is no released ve
 
 ## [Unreleased]
 
+### Added (2026-12-05 — Notification hand-off, LLD rev 0.6; tests and docs only)
+
+- The Notification hand-off asks nothing of this service, but Notification builds `usage.quota_warning`, `usage.quota_exceeded` and `usage.quota_restored` from our events on `usage-notification-q`. **`test/unit/notification_contract_test.go`** pins the three event type names, the fields its templates read (`resource`, `period_end`, `threshold_pct`, `plan_code`, `cause`), the absence of personal data (USG-EVT-4) and the `usage-notification-q` subscription (exactly the three quota events, not `UsagePeriodClosed`) in `api/asyncapi.yaml`.
+- Answer to Notification: `TenantQuotaRestored` is already built (USG-INV-5); Commercial HLD v0.74 drops its "to build" status for the producer.
+- No code, event, schema or route change.
+
 ### Fixed (2026-12-04 — quota event key, LLD B-82)
 
 - **A restore, or a second exceed, at a limit seen before in the period was silently dropped.** `quota_event_log` was keyed `(tenant, period, resource, event_type, limit_value)`. When a limit returned to an earlier value (a pack, its expiry, another pack: 1000 → 2000 → 1000 → 2000), the second `TenantQuotaExceeded` was dropped as a duplicate, and `CompleteRestore` cleared `restore_pending` and committed with **no** `TenantQuotaRestored`, so Retrieval & Generation never resumed the runs it had suspended on quota.
